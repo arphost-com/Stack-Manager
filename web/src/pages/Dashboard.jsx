@@ -39,9 +39,9 @@ const writeSnapshot = (filters, source, data) => {
 const ACTIONS = [
   { key: 'update', label: 'Update', title: 'Pull newer images, then recreate containers. Projects with update hooks run only their hook.' },
   { key: 'pull', label: 'Pull', title: 'Download newer images without recreating containers.' },
-  { key: 'up', label: 'Start', title: 'Run docker compose up -d for selected projects.' },
+  { key: 'up', label: 'Start', title: 'Start selected projects and apply changes to their Compose settings.' },
   { key: 'restart', label: 'Restart', title: 'Restart currently created containers.' },
-  { key: 'down', label: 'Stop', title: 'Run docker compose down and remove project containers.' },
+  { key: 'down', label: 'Stop', title: 'Stop selected projects and remove their containers.' },
 ];
 
 const PRUNE_MODES = [

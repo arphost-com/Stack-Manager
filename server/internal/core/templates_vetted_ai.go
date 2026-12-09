@@ -632,7 +632,7 @@ volumes:
 		{
 			ID:          "firecrawl",
 			Name:        "Firecrawl",
-			Description: "Self-hosted web context API for search, scrape, crawl, extract, and agent-ready clean Markdown/structured data.",
+			Description: "Self-hosted web context API for search, scrape, crawl, and agent-ready clean Markdown/structured data.",
 			Category:    "ai",
 			Subcategory: "search",
 			Source:      "official-github",
@@ -648,14 +648,16 @@ volumes:
     environment:
       HOST: 0.0.0.0
       PORT: 3002
+      ENV: local
       REDIS_URL: redis://redis:6379
       REDIS_RATE_LIMIT_URL: redis://redis:6379
       PLAYWRIGHT_MICROSERVICE_URL: http://playwright-service:3000/scrape
       POSTGRES_USER: ${FIRECRAWL_POSTGRES_USER:-firecrawl}
       POSTGRES_PASSWORD: ${FIRECRAWL_POSTGRES_PASSWORD:?set FIRECRAWL_POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${FIRECRAWL_POSTGRES_DB:-firecrawl}
+      POSTGRES_DB: ${FIRECRAWL_POSTGRES_DB:-postgres}
       POSTGRES_HOST: nuq-postgres
       POSTGRES_PORT: 5432
+      NUQ_RABBITMQ_URL: amqp://rabbitmq:5672
       USE_DB_AUTHENTICATION: ${USE_DB_AUTHENTICATION:-false}
       BULL_AUTH_KEY: ${BULL_AUTH_KEY:?set BULL_AUTH_KEY in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -666,10 +668,14 @@ volumes:
       PROXY_SERVER: ${PROXY_SERVER:-}
       SEARXNG_ENDPOINT: ${SEARXNG_ENDPOINT:-}
     depends_on:
-      - redis
-      - playwright-service
-      - rabbitmq
-      - nuq-postgres
+      redis:
+        condition: service_started
+      playwright-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      nuq-postgres:
+        condition: service_healthy
   playwright-service:
     image: ghcr.io/firecrawl/playwright-service:latest
     restart: unless-stopped
@@ -691,19 +697,62 @@ volumes:
       timeout: 5s
       retries: 5
   nuq-postgres:
-    image: postgres:16-alpine
+    image: ghcr.io/firecrawl/nuq-postgres:sha-a7a63b4bfabf
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${FIRECRAWL_POSTGRES_USER:-firecrawl}
       POSTGRES_PASSWORD: ${FIRECRAWL_POSTGRES_PASSWORD:?set FIRECRAWL_POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${FIRECRAWL_POSTGRES_DB:-firecrawl}
+      POSTGRES_DB: ${FIRECRAWL_POSTGRES_DB:-postgres}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     volumes:
-      - firecrawl-postgres:/var/lib/postgresql/data
+      - firecrawl-nuq-data:/var/lib/postgresql/data
 volumes:
-  firecrawl-postgres:
+  firecrawl-nuq-data:
 `,
-			EnvContent: "FIRECRAWL_PORT=3002\nFIRECRAWL_POSTGRES_USER=firecrawl\nFIRECRAWL_POSTGRES_PASSWORD=\nFIRECRAWL_POSTGRES_DB=firecrawl\nUSE_DB_AUTHENTICATION=false\nBULL_AUTH_KEY=\nOPENAI_API_KEY=\nOPENAI_BASE_URL=\nOLLAMA_BASE_URL=\nMODEL_NAME=\nMODEL_EMBEDDING_NAME=\nPROXY_SERVER=\nSEARXNG_ENDPOINT=\nBLOCK_MEDIA=\nCRAWL_CONCURRENT_REQUESTS=10\n",
-			Notes:      "Use Firecrawl for agent web context. Self-hosting lacks Firecrawl cloud's fire-engine anti-blocking layer; use proxies and strict access control for public deployments.",
+			EnvContent: `# Host port clients use to reach the Firecrawl API.
+FIRECRAWL_PORT=3002
+
+# PostgreSQL account used by the Firecrawl API and the bundled database.
+FIRECRAWL_POSTGRES_USER=firecrawl
+# Set a strong random password before starting. An initialized database keeps its existing credentials.
+FIRECRAWL_POSTGRES_PASSWORD=
+# Keep postgres for a new install. The NuQ image schedules database jobs there.
+FIRECRAWL_POSTGRES_DB=postgres
+# The template starts without API authentication. Keep it on a trusted network.
+# Setting true requires a separately configured authentication backend.
+USE_DB_AUTHENTICATION=false
+# Set a separate random key for queue administration. This key does not protect the public API routes.
+BULL_AUTH_KEY=
+
+# Optional SearXNG base URL, for example http://searxng.example:8181.
+# Enable JSON in SearXNG search.formats. Firecrawl appends /search itself.
+SEARXNG_ENDPOINT=
+
+# Optional AI settings. Basic Markdown scraping can start with these blank.
+# Provider key for OpenAI or an OpenAI-compatible service.
+OPENAI_API_KEY=
+# OpenAI-compatible API base URL, for example https://models.example.com/v1.
+OPENAI_BASE_URL=
+# Native Ollama API base URL, for example http://ollama.example:11434/api.
+# Use an address reachable from the Firecrawl container.
+OLLAMA_BASE_URL=
+# Exact model name, including tag if present in your provider's model list.
+MODEL_NAME=
+# Optional embedding model name for features that use embeddings.
+MODEL_EMBEDDING_NAME=
+
+# Optional HTTP proxy for outgoing requests from Firecrawl and Playwright.
+PROXY_SERVER=
+# Set true to block media loads in Playwright and save bandwidth.
+BLOCK_MEDIA=
+# Maximum concurrent Playwright pages in this template. Lower if CPU or memory is tight.
+CRAWL_CONCURRENT_REQUESTS=10
+`,
+			Notes: "Set the PostgreSQL password and queue admin key before starting. Keep the API private while database authentication is disabled.",
 		},
 		{
 			ID:          "crawl4ai",

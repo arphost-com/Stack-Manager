@@ -385,14 +385,11 @@ func (h *ProjectHandler) ApplyTemplateUpdate(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "catalog template replacement requires explicit confirmation after reviewing compose changes")
 		return
 	}
-	applied, err := h.Engine.ApplyTemplateUpdate(project)
+	applied, result, err := h.Engine.RecreateFromTemplate(project)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Recreate so the new compose + env take effect. ExecCompose reads the
-	// (now rewritten) compose file fresh.
-	result := h.Engine.ExecCompose(project, "up", "-d", "--force-recreate")
 	h.syncPorts(r.Context(), project.Name)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"applied":  applied,

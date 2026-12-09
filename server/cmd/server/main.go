@@ -375,6 +375,8 @@ func main() {
 			r.Post("/system/os/install", osUpdateHandler.Install)
 			r.Get("/system/update/status", selfUpdateHandler.Status)
 			r.Get("/system/update/progress", selfUpdateHandler.Progress)
+			r.Get("/system/update/history", selfUpdateHandler.History)
+			r.Get("/system/update/history/{run}", selfUpdateHandler.HistoryRun)
 			r.Post("/system/update", selfUpdateHandler.Update)
 			r.Get("/system/tz", systemTZHandler.Status)
 			r.Post("/system/tz", systemTZHandler.Apply)

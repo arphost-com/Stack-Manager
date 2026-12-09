@@ -106,6 +106,12 @@ cmd_update() {
       fi
       [ -n \"\$ownerid\" ] && [ \"\$ownerid\" != 'root:root' ] && chown \"\$ownerid\" .env 2>/dev/null || true
     fi
+    # Refresh the host helpers from the updated tree, as deploy.sh does, so a
+    # host updated only through this button still gets helper fixes. This unit
+    # already runs as root on the host.
+    for h in gpu os update csf tz; do
+      [ -f \"scripts/stack-manager-\$h.sh\" ] && install -m 750 \"scripts/stack-manager-\$h.sh\" \"/usr/local/sbin/stack-manager-\$h\" && echo \"refreshed host helper stack-manager-\$h\"
+    done
     echo \"rebuilding at \$VITE_GIT_SHA\"
     docker compose --env-file .env up -d --build --remove-orphans || { echo 'ERROR: compose up failed'; exit 1; }
     echo \"=== \$(date -u) self-update done ===\""

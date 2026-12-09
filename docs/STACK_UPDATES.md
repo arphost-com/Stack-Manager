@@ -157,15 +157,20 @@ another service to resolve a host-specific conflict. OpenBrain Voice retains
 its original Mem0 host default of 8765; a collision does not justify changing
 that default for everyone.
 
-## Catalog template replacement
+## Catalog template upgrades
 
-Applying a catalog template is a configuration migration, not a routine image
-update. It can replace the Compose model and merge template defaults into `.env`.
-Review the full preview and any GPU, port, environment, service, and mount
-changes before explicitly confirming it. Stack Manager makes timestamped
-Compose and `.env` backups before writing, and refuses replacement when it
-cannot verify template provenance or when persistent mount topology changes.
-Never use catalog replacement merely to pull newer images.
+**Apply reviewed template** replaces the Compose file of an eligible catalog
+project and appends any missing template keys to its `.env`. Existing
+environment values, comments, and extra settings stay in place. Review the
+proposed change and persistent mounts before applying it.
+
+Stack Manager backs up changed configuration files in the project directory.
+After Compose successfully recreates the stack, it keeps the newest three
+catalog backups per file. A failed recreation keeps all restore points.
+Backup retention is limited to timestamped catalog configuration backups.
+Project data, Docker volumes, and operator-created backups outside the catalog
+naming scheme stay available. Verify application health after recreation. Stack Manager requires verified
+template provenance and blocks replacements that change persistent mounts.
 
 ## Project-specific instructions
 

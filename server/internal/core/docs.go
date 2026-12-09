@@ -135,10 +135,10 @@ func generatedProjectDocContent(project *Project) string {
 	}
 
 	fmt.Fprintf(&b, "\n## Common Operations\n\n")
-	fmt.Fprintf(&b, "- Start: `docker compose -f %s up -d`\n", project.ComposeFile)
-	fmt.Fprintf(&b, "- Stop: `docker compose -f %s down`\n", project.ComposeFile)
-	fmt.Fprintf(&b, "- Logs: `docker compose -f %s logs --tail 200 --timestamps`\n", project.ComposeFile)
-	fmt.Fprintf(&b, "- Status: `docker compose -f %s ps`\n", project.ComposeFile)
+	fmt.Fprintf(&b, "- Start the stack or apply changed Compose settings with **Start**.\n")
+	fmt.Fprintf(&b, "- Save Compose or .env edits in **Config**, then use the action beside the save confirmation.\n")
+	fmt.Fprintf(&b, "- Stop the stack with **Stop**.\n")
+	fmt.Fprintf(&b, "- Open **Overview** for container states or **Logs** on the owning controller for output.\n")
 
 	fmt.Fprintf(&b, "\n## Containers\n\n")
 	if len(project.Containers) == 0 {

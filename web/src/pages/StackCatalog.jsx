@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link } from 'react-router';
 import { projects, stackTemplates, system } from '../api/client';
+import TemplateEnvironment from '../components/TemplateEnvironment';
+import { templateEnvironment } from '../utils/templateEnvironment';
 
 const CATEGORY_LABELS = {
   ai: 'AI',
@@ -172,7 +174,7 @@ export default function StackCatalog() {
     if (category !== 'all' && template.category !== category) return false;
     if (category === 'ai' && subcategory !== 'all' && (template.subcategory || 'other') !== subcategory) return false;
     if (!q) return true;
-    return [template.name, template.description, template.category, template.subcategory, ...(template.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q);
+    return [template.name, template.description, template.category, template.subcategory, ...(template.tags || []), ...templateEnvironment(template).map(field => field.key)].filter(Boolean).join(' ').toLowerCase().includes(q);
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pageCount);
@@ -434,6 +436,7 @@ export default function StackCatalog() {
                 <span className="mb-1 block font-medium text-gray-700">compose.yml</span>
                 <textarea disabled={submitting} required className="textarea h-72 font-mono" value={form.compose_content} onChange={e => setForm({ ...form, compose_content: e.target.value })} />
               </label>
+              <TemplateEnvironment key={selected.id} template={selected} open />
               <label className="block text-sm" title="Editable .env with default settings for this stack.">
                 <span className="mb-1 block font-medium text-gray-700">.env</span>
                 <textarea disabled={submitting} className="textarea h-40 font-mono" value={form.env_content} onChange={e => setForm({ ...form, env_content: e.target.value })} />

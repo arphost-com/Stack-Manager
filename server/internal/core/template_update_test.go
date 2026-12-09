@@ -165,3 +165,117 @@ func TestNewEnvKeys(t *testing.T) {
 		t.Errorf("newEnvKeys = %v, want [C]", got)
 	}
 }
+
+func TestCatalogRecreationRetainsLatestBackups(t *testing.T) {
+	for _, failure := range []string{"", "up"} {
+		t.Run("recreate-"+failure, func(t *testing.T) {
+			engine, project, trace := cleanupFixture(t, failure)
+			template, ok := GetBuiltinStackTemplate("nginx-static")
+			if !ok {
+				t.Fatal("missing template")
+			}
+			oldCompose := strings.Replace(template.ComposeContent, "nginx:stable-alpine", "nginx:old", 1)
+			if oldCompose == template.ComposeContent {
+				t.Fatal("fixture did not change the image")
+			}
+			if err := os.WriteFile(project.ComposeFile, []byte(oldCompose), 0600); err != nil {
+				t.Fatal(err)
+			}
+			writeTestTemplateProvenance(t, project.Dir, template.ID, []byte(oldCompose))
+
+			envPath := filepath.Join(project.Dir, ".env")
+			env := "# Keep operator comments\nexport WEB_PORT=9080\nCUSTOM_OPTION='two words'\n"
+			if err := os.WriteFile(envPath, []byte(env), 0600); err != nil {
+				t.Fatal(err)
+			}
+			stamps := []string{"20200101-000000", "20200102-000000", "20200103-000000.000000001", "20200104-000000"}
+			for _, stamp := range stamps {
+				for _, path := range []string{project.ComposeFile, envPath} {
+					if err := os.WriteFile(path+".bak-"+stamp, []byte("fixture"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			unrelated := []string{
+				project.ComposeFile + ".bak-manual",
+				filepath.Join(project.Dir, "data.bak-20200101-000000"),
+			}
+			for _, path := range unrelated {
+				if err := os.WriteFile(path, []byte("preserve"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			symlink := project.ComposeFile + ".bak-20190101-000000"
+			if err := os.Symlink(unrelated[0], symlink); err != nil {
+				t.Fatal(err)
+			}
+
+			_, result, err := engine.RecreateFromTemplate(project)
+			if err != nil || result == nil || result.Success != (failure == "") {
+				t.Fatalf("unexpected recreation outcome: %v, %v", result, err)
+			}
+			if current, err := os.ReadFile(envPath); err != nil || string(current) != env {
+				t.Fatal("recreation changed the existing environment")
+			}
+			if calls, err := os.ReadFile(trace); err != nil || !strings.Contains(string(calls), "up -d --force-recreate") {
+				t.Fatal("catalog recreation was not attempted")
+			}
+
+			for _, path := range append(unrelated, symlink) {
+				if _, err := os.Lstat(path); err != nil {
+					t.Fatalf("unrelated entry was removed: %s", filepath.Base(path))
+				}
+			}
+			for _, path := range []string{project.ComposeFile, envPath} {
+				for i, stamp := range stamps {
+					_, err := os.Stat(path + ".bak-" + stamp)
+					removed := failure == "" && (i == 0 || (i == 1 && path == project.ComposeFile))
+					if (removed && !os.IsNotExist(err)) || (!removed && err != nil) {
+						t.Fatalf("backup %s has unexpected state: %v", filepath.Base(path)+stamp, err)
+					}
+				}
+			}
+			backups, err := filepath.Glob(project.ComposeFile + ".bak-2*.*")
+			if err != nil || len(backups) != 2 {
+				t.Fatalf("expected one older and one new precise-timestamp backup: %v", backups)
+			}
+			if original, err := os.ReadFile(backups[1]); err != nil || string(original) != oldCompose {
+				t.Fatal("latest backup does not contain the original Compose file")
+			}
+		})
+	}
+}
+
+func TestCatalogEnvMergePreservesOriginalBytes(t *testing.T) {
+	env := "# Operator settings\nexport PORT=9080\nLOCAL_SETTING='multiple\nlines'\n"
+	template := "PORT=3002\nNEW_FLAG=off\n"
+	first := mergeEnvKeepingValues(env, template)
+	if !strings.HasPrefix(first, env) || !strings.HasSuffix(first, "NEW_FLAG=off\n") || strings.Contains(first, "PORT=3002") {
+		t.Fatal("existing environment content changed or new setting was omitted")
+	}
+	if again := mergeEnvKeepingValues(first, template); again != first {
+		t.Fatal("applying the same template again changed the environment")
+	}
+}
+
+func TestCatalogWriteRestoresFilesAfterPartialFailure(t *testing.T) {
+	dir := t.TempDir()
+	composePath := filepath.Join(dir, "compose.yml")
+	if err := os.WriteFile(composePath, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	badDestination := filepath.Join(dir, "missing", ".env")
+	changes := []catalogFileChange{
+		{composePath, []byte("original"), []byte("replacement"), 0640, true},
+		{badDestination, nil, []byte("NEW_FLAG=on"), 0600, false},
+	}
+	if err := writeCatalogChanges(changes); err == nil {
+		t.Fatal("expected the second catalog file write to fail")
+	}
+	if restored, err := os.ReadFile(composePath); err != nil || string(restored) != "original" {
+		t.Fatal("partial failure did not restore Compose")
+	}
+	if info, err := os.Stat(composePath); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("partial failure changed existing file permissions")
+	}
+}

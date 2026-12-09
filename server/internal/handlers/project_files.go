@@ -187,7 +187,7 @@ func (h *ProjectFileHandler) WriteFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"path":  body.Path,
 		"saved": true,
-		"hint":  "Run docker compose up -d to apply compose changes, or restart the relevant service.",
+		"hint":  "Saved.",
 	})
 }
 

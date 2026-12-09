@@ -25,3 +25,38 @@ func TestSelfUpdateProgressError(t *testing.T) {
 		})
 	}
 }
+
+func TestParseUpdateHistory(t *testing.T) {
+	out := "current|20261208T221500Z|ok|abc1234\n" +
+		"20261208T221500Z|20261208T221500Z|ok|abc1234\n" +
+		"20261201T100000Z|20261201T100000Z|failed|\n" +
+		"../etc/passwd|20261201T100000Z|ok|\n" +
+		"garbage line\n"
+	runs := parseUpdateHistory(out, false)
+	if len(runs) != 2 {
+		t.Fatalf("got %d runs, want 2 (live copy deduped, bad ids dropped): %+v", len(runs), runs)
+	}
+	if runs[0].ID != "current" || !runs[0].Current || runs[0].Result != "ok" || runs[0].Commit != "abc1234" {
+		t.Fatalf("newest run wrong: %+v", runs[0])
+	}
+	if runs[1].ID != "20261201T100000Z" || runs[1].Result != "failed" || runs[1].Time != "2026-12-01T10:00:00Z" {
+		t.Fatalf("older run wrong: %+v", runs[1])
+	}
+	running := parseUpdateHistory("current|20261208T221500Z|incomplete|\n", true)
+	if len(running) != 1 || !running[0].Running || running[0].Result != "running" {
+		t.Fatalf("running run wrong: %+v", running)
+	}
+}
+
+func TestUpdateRunIDPattern(t *testing.T) {
+	for _, ok := range []string{"current", "20261208T221500Z"} {
+		if !updateRunIDPattern.MatchString(ok) {
+			t.Fatalf("%q should be valid", ok)
+		}
+	}
+	for _, bad := range []string{"", "../x", "20261208T221500Z/../../etc/shadow", "2026120T221500Z", "current.log"} {
+		if updateRunIDPattern.MatchString(bad) {
+			t.Fatalf("%q should be rejected", bad)
+		}
+	}
+}

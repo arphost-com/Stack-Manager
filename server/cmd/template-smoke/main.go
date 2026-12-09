@@ -206,7 +206,9 @@ func verifyContainers(project string) error {
 
 func filledEnvContent(template core.StackTemplate) string {
 	values := parseEnv(template.EnvContent)
+	required := make(map[string]bool)
 	for _, match := range requiredEnvPattern.FindAllStringSubmatch(template.ComposeContent, -1) {
+		required[match[1]] = true
 		if _, ok := values[match[1]]; !ok {
 			values[match[1]] = ""
 		}
@@ -224,7 +226,7 @@ func filledEnvContent(template core.StackTemplate) string {
 		}
 		key = strings.TrimSpace(key)
 		seen[key] = true
-		lines = append(lines, key+"="+testEnvValue(key, values[key]))
+		lines = append(lines, key+"="+testEnvValue(key, values[key], required[key]))
 	}
 	var extra []string
 	for key := range values {
@@ -234,7 +236,7 @@ func filledEnvContent(template core.StackTemplate) string {
 	}
 	sort.Strings(extra)
 	for _, key := range extra {
-		lines = append(lines, key+"="+testEnvValue(key, values[key]))
+		lines = append(lines, key+"="+testEnvValue(key, values[key], required[key]))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -256,8 +258,10 @@ func parseEnv(content string) map[string]string {
 	return values
 }
 
-func testEnvValue(key string, value string) string {
-	if strings.TrimSpace(value) != "" && !strings.HasPrefix(value, "change-me") {
+func testEnvValue(key, value string, required bool) string {
+	// Optional blank values select the real template baseline. A generated
+	// proxy, search endpoint or provider key can change application behavior.
+	if (value == "" && !required) || (value != "" && !strings.HasPrefix(value, "change-me")) {
 		return value
 	}
 	upper := strings.ToUpper(key)

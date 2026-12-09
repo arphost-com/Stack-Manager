@@ -119,7 +119,9 @@ install_toolkit() {
 # background, so it fires AFTER this (containerized) helper exits.
 schedule_docker_restart() {
   log "scheduling docker restart (applies the nvidia runtime)"
-  nohup sh -c 'sleep 3; systemctl restart docker' >/dev/null 2>&1 &
+  if ! run_later stack-manager-docker-restart 5 systemctl restart docker; then
+    nohup sh -c 'sleep 3; systemctl restart docker' >/dev/null 2>&1 &
+  fi
 }
 
 install_driver() {
@@ -164,7 +166,29 @@ cmd_uninstall() {
   log "uninstall complete — reboot to fully unload the module"
 }
 
-cmd_reboot() { require_root; log "rebooting host"; ( sleep 2; systemctl reboot ) & }
+# run_later runs a command a few seconds from now as a transient systemd timer.
+# This helper runs inside a `docker run --rm` container, and Docker kills every
+# process in that container's cgroup when it exits, so a backgrounded
+# `sleep; systemctl ...` dies before it fires (the Reboot button and the
+# post-install docker restart silently did nothing). A systemd timer belongs to
+# the host's PID 1 and survives. Returns non-zero when systemd-run is missing.
+run_later() {
+  local unit=$1 delay=$2; shift 2
+  command -v systemd-run >/dev/null 2>&1 || return 1
+  systemctl stop "${unit}.timer" "${unit}.service" 2>/dev/null || true
+  systemctl reset-failed "${unit}.timer" "${unit}.service" 2>/dev/null || true
+  systemd-run --unit="$unit" --on-active="$delay" --timer-property=AccuracySec=1s --collect "$@" >/dev/null 2>&1
+}
+
+cmd_reboot() {
+  require_root
+  if run_later stack-manager-reboot 3 systemctl reboot; then
+    log "reboot scheduled in 3 seconds"
+    return 0
+  fi
+  log "systemd-run unavailable; rebooting now"
+  systemctl reboot
+}
 
 case "${1:-status}" in
   status) cmd_status ;;

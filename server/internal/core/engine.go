@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type Engine struct {
 	dockerExecWithTimeout func(timeout time.Duration, args ...string) (*ExecResult, error)
 	hostname              func() (string, error)
 	verifyWait            func(time.Duration)
+	templateUpdateMu      sync.Mutex
 }
 
 // NewEngine creates a new Engine.

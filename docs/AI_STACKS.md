@@ -127,15 +127,64 @@ Sources: https://github.com/promptfoo/promptfoo and https://www.promptfoo.dev/do
 
 ### Firecrawl (`firecrawl`)
 
-Use Firecrawl when agents need web search, page scraping, crawling, extraction, screenshots, or clean Markdown from websites.
+In **Stack Catalog > AI > Search > Firecrawl**, review **Environment settings**
+above the `.env` editor.
 
-1. Open Stack Catalog > AI > Search > Firecrawl.
-2. Set `FIRECRAWL_POSTGRES_PASSWORD` and `BULL_AUTH_KEY`.
-3. Add `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OLLAMA_BASE_URL`, and model values only if using AI extraction features.
-4. Start the stack and call the API on `FIRECRAWL_PORT`.
-5. Self-hosting does not include Firecrawl cloud's advanced anti-blocking layer, so use proxies and rate limits where needed.
+#### First start
 
-Sources: https://github.com/firecrawl/firecrawl and https://github.com/firecrawl/firecrawl/blob/main/SELF_HOST.md
+1. Set a strong random `FIRECRAWL_POSTGRES_PASSWORD` and a separate random
+   `BULL_AUTH_KEY`. Leave model and proxy settings blank for your first Markdown
+   scrape. Keep the existing database name, user, and password on upgrades.
+2. Use `FIRECRAWL_PORT=3002` unless another service uses that port. The
+   template starts with `USE_DB_AUTHENTICATION=false`. Restrict network access
+   to the API. The queue admin key protects queue administration only.
+3. Choose **Spin it Up**. From the Docker host, use the port you configured.
+   The first request checks reachability. The second should return
+   `"success": true` and Markdown.
+
+```sh
+curl -fsS --max-time 5 http://localhost:3002/health/readiness
+curl -fsS --max-time 75 http://localhost:3002/v2/scrape \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com","formats":["markdown"],"timeout":60000}'
+```
+
+New installs use Firecrawl's NuQ PostgreSQL image and the `firecrawl-nuq-data`
+volume. Keep the new install's database name at `postgres`, as required by
+the image's scheduled queue jobs. An existing stack using PostgreSQL 16
+and the `firecrawl-postgres` volume needs a reviewed database migration.
+Back it up and keep that volume available for recovery.
+
+#### Optional integrations
+
+| Setting | What to enter |
+| --- | --- |
+| `SEARXNG_ENDPOINT` | Base URL such as `http://searxng.example:8181`. Firecrawl appends `/search` and requests JSON. Add `json` to `search.formats` in SearXNG's `settings.yml`. |
+| `OLLAMA_BASE_URL` | Native API prefix such as `http://ollama.example:11434/api`. Use an address reachable from the Firecrawl API container. |
+| `MODEL_NAME` | Exact model name and tag shown by Ollama's `GET /api/tags` when using Ollama. |
+| `MODEL_EMBEDDING_NAME` | Installed embedding model for features that use embeddings. Leave blank if unused. |
+| `OPENAI_API_KEY` and `OPENAI_BASE_URL` | Provider key and API base URL, commonly ending in `/v1`. Leave the base URL blank for OpenAI itself. Leave these blank for native Ollama. |
+| `PROXY_SERVER` | Optional outbound HTTP proxy for Firecrawl and Playwright. |
+| `BLOCK_MEDIA` | Set to `true` to block media loads in Playwright. |
+| `CRAWL_CONCURRENT_REQUESTS` | Sets the maximum concurrent Playwright pages in this template. Lower it if the host runs short of CPU or memory. |
+
+Check the optional services from the Firecrawl container's network using your
+actual hosts and ports.
+
+```sh
+curl -fsS --max-time 15 'http://searxng.example:8181/search?q=example&format=json'
+curl -fsS --max-time 5 'http://ollama.example:11434/api/tags'
+```
+
+A SearXNG `403` can mean JSON is disabled. Enable it in SearXNG and retry the
+request. If the Ollama model is missing from `/api/tags`, install it on the
+Ollama host. Test Firecrawl search and the specific AI output format you need
+separately because their dependencies differ from basic scraping.
+
+[Firecrawl self-hosting](https://docs.firecrawl.dev/contributing/self-host) ·
+[Firecrawl SearXNG integration](https://github.com/firecrawl/firecrawl/blob/main/apps/api/src/search/searxng.ts) ·
+[SearXNG Search API](https://docs.searxng.org/dev/search_api.html) ·
+[Ollama API](https://docs.ollama.com/api/introduction)
 
 ### Crawl4AI (`crawl4ai`)
 

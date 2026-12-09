@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { auth, users, backup, projects, agents, schedules, jobsForSource, registries, dockerSettings, ssl as sslApi, firewall as firewallApi, totp as totpApi, envSettings, proxy as proxyApi, system } from '../api/client';
 import { getThemePreference, setThemePreference } from '../theme';
 import { buildDockerConfig, formFromDockerConfig, pruneMap } from '../utils/dockerSettings';
@@ -102,7 +102,7 @@ const emptyDockerForm = {
 
 export default function Settings() {
   const [me, setMe] = useState(null);
-  const [activeTab, setActiveTab] = useState('account');
+  const [searchParams, setSearchParams] = useSearchParams();
   const [gpuInfo, setGpuInfo] = useState(null);
   const [gpuTest, setGpuTest] = useState(null);
   const [gpuTesting, setGpuTesting] = useState(false);
@@ -118,6 +118,10 @@ export default function Settings() {
   const [updateInfo, setUpdateInfo] = useState(null);
   const [updateBusy, setUpdateBusy] = useState('');
   const [updateResult, setUpdateResult] = useState(null);
+  const [updateView, setUpdateView] = useState('latest');
+  const [updateHistory, setUpdateHistory] = useState(null);
+  const [updateHistoryRun, setUpdateHistoryRun] = useState(null);
+  const [updateHistoryBusy, setUpdateHistoryBusy] = useState('');
   const [serverNameInput, setServerNameInput] = useState(null);
   const [serverNameSaved, setServerNameSaved] = useState(false);
   const [savingServerName, setSavingServerName] = useState(false);
@@ -220,6 +224,15 @@ export default function Settings() {
     ];
   }, [admin]);
 
+  const requestedTab = searchParams.get('tab');
+  const activeTab = tabs.some(tab => tab.key === requestedTab) ? requestedTab : 'account';
+  const setActiveTab = (key) => {
+    const params = new URLSearchParams(searchParams);
+    if (key === 'account') params.delete('tab');
+    else params.set('tab', key);
+    setSearchParams(params, { replace: true });
+  };
+
   const load = async () => {
     setError('');
     try {
@@ -246,10 +259,6 @@ export default function Settings() {
   };
 
   useEffect(() => { load(); }, []);
-
-  useEffect(() => {
-    if (me && !admin && activeTab !== 'account') setActiveTab('account');
-  }, [me, admin, activeTab]);
 
   useEffect(() => {
     if (admin && activeTab === 'docker') loadDockerSettings();
@@ -428,6 +437,27 @@ export default function Settings() {
       await new Promise(resolve => window.setTimeout(resolve, 2000));
     }
     setUpdateResult(previous => ({ ...(previous || {}), running: false, error: 'Timed out waiting for the update to finish. Check the last output below.' }));
+  };
+  const loadUpdateHistory = async () => {
+    setUpdateHistoryBusy('list');
+    try {
+      const r = await system.updateHistory();
+      setUpdateHistory(r.data?.runs || []);
+    } catch (err) { setUpdateHistory({ error: err.message }); }
+    finally { setUpdateHistoryBusy(''); }
+  };
+  const openUpdateHistoryRun = async (run) => {
+    if (updateHistoryRun?.id === run.id) { setUpdateHistoryRun(null); return; }
+    setUpdateHistoryBusy(run.id);
+    try {
+      const r = await system.updateHistoryRun(run.id);
+      setUpdateHistoryRun({ ...run, output: r.data?.output || '' });
+    } catch (err) { setUpdateHistoryRun({ ...run, error: err.message }); }
+    finally { setUpdateHistoryBusy(''); }
+  };
+  const showUpdateView = (view) => {
+    setUpdateView(view);
+    if (view === 'history') { setUpdateHistoryRun(null); void loadUpdateHistory(); }
   };
   const runSelfUpdate = async () => {
     if (!window.confirm('Update Stack Manager to the latest code now?\n\nThis fetches and hard-resets the deploy tree to the tracked upstream and rebuilds the stack. The dashboard will briefly go down — reconnect in a few minutes. Any uncommitted local changes in the deploy tree on the host are discarded.')) return;
@@ -1160,7 +1190,19 @@ export default function Settings() {
       setDockerStatus(data);
       setDockerRaw(data.raw || JSON.stringify(config, null, 2) + '\n');
       setDockerForm(formFromDockerConfig(data.config || config));
-      showMessage(`Saved Docker daemon settings${data.backup ? ` with backup ${data.backup}` : ''}. Restart Docker for changes to apply.`);
+      showMessage(data.network_change
+        ? 'Saved Docker network settings. Review the network migration instructions before applying them.'
+        : 'Saved Docker daemon settings.');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const restartDocker = async () => {
+    if (!window.confirm('Restart Docker on the host? All containers will briefly stop. Containers with restart policies come back automatically.')) return;
+    try {
+      const res = await dockerSettings.restartDocker();
+      showMessage(res.data?.status || 'Docker restarted.');
     } catch (err) {
       showError(err);
     }
@@ -2101,13 +2143,7 @@ export default function Settings() {
               </div>
               <div className="flex gap-2">
                 <button type="button" onClick={loadDockerSettings} className="btn-secondary" title="Reload /etc/docker/daemon.json from the Docker host.">Reload</button>
-                <button type="button" className="mini-danger" title="Restart the Docker daemon on the host via nsenter. All containers will briefly stop and restart with their restart policies." onClick={async () => {
-                  if (!window.confirm('Restart Docker on the host? All containers will briefly stop. Containers with restart policies come back automatically.')) return;
-                  try {
-                    const res = await dockerSettings.restartDocker();
-                    showMessage(res.data?.status || 'Docker restarted.');
-                  } catch (err) { showError(err); }
-                }}>Restart Docker</button>
+                <button type="button" className="mini-danger" title="Restart Docker on this host. Running containers may briefly stop." onClick={restartDocker}>Restart Docker</button>
               </div>
             </div>
 
@@ -2130,7 +2166,7 @@ export default function Settings() {
                   {(dockerStatus.teardown_guide || []).join('\n')}
                 </pre>
                 <p className="text-xs text-red-800">
-                  Volumes and images are preserved. Only containers, custom bridge networks, and iptables rules get rebuilt. Data-backed containers will re-attach their volumes on the next <code className="rounded bg-red-100 px-1 py-0.5">docker compose up -d</code>.
+                  Volumes and images are preserved. Only containers, custom bridge networks, and iptables rules get rebuilt. Once you finish the host network changes, <Link to="/" className="font-medium underline">open the dashboard</Link> and start each affected stack to reattach its volumes.
                 </p>
                 <div className="mt-3">
                   <button
@@ -2234,7 +2270,11 @@ export default function Settings() {
             <textarea className="textarea h-80 font-mono" value={dockerRaw} onChange={e => setDockerRaw(e.target.value)} title="Raw daemon.json. Invalid JSON is rejected before saving." />
             <div className="flex flex-wrap items-center gap-3">
               <button type="submit" className="btn-primary" title="Validate and save daemon.json on the Docker host.">Save Docker Settings</button>
-              {dockerStatus?.restart_required && <Badge tone="red">restart Docker to apply</Badge>}
+              {dockerStatus?.restart_required && !dockerStatus.network_change && (
+                <button type="button" className="mini-danger" onClick={restartDocker} title="Restart Docker and apply the saved daemon settings. Running containers may briefly stop.">
+                  Restart Docker to apply
+                </button>
+              )}
               {dockerStatus?.backup && <span className="text-xs text-gray-500">Backup: {dockerStatus.backup}</span>}
             </div>
           </div>
@@ -2434,19 +2474,66 @@ export default function Settings() {
                     </ul>
                   </div>
                 )}
-                <button onClick={runSelfUpdate} disabled={!!updateBusy} className="btn-primary inline-flex items-center gap-2">{updateBusy === 'update' && <span className="spinner" aria-hidden="true"></span>}Update now</button>
-                <p className="text-xs text-gray-500">Fetches + hard-resets the deploy tree to the tracked upstream, then rebuilds. Uncommitted local changes in the deploy tree are discarded. The dashboard restarts — reconnect in a few minutes.</p>
+                {selfUpdateAvailable(updateInfo, updateResult) ? (
+                  <>
+                    <button onClick={runSelfUpdate} disabled={!!updateBusy} className="btn-primary inline-flex items-center gap-2" title="Fetch, hard-reset and rebuild this controller to the tracked upstream commit.">{updateBusy === 'update' && <span className="spinner" aria-hidden="true"></span>}Update now</button>
+                    <p className="text-xs text-gray-500">Fetches + hard-resets the deploy tree to the tracked upstream, then rebuilds. Uncommitted local changes in the deploy tree are discarded. The dashboard restarts — reconnect in a few minutes.</p>
+                  </>
+                ) : updateInfo && !updateInfo.error && !updateResult?.running && (
+                  <p className="text-sm text-gray-600">This controller is already on the latest commit of its upstream. Use Check to look again.</p>
+                )}
               </>
             )}
-            {updateResult && (
-              <div className={`rounded-md border p-3 text-sm ${updateResult.error ? 'border-red-200 bg-red-50 text-red-800' : updateResult.running ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-green-200 bg-green-50 text-green-900'}`}>
-                <div className="flex items-center gap-2 font-medium">
-                  {updateResult.running && <span className="spinner" aria-hidden="true"></span>}
-                  {updateResult.error ? updateResult.error : updateResult.running ? 'Stack Manager update is running…' : (updateResult.note || 'Update completed.')}
-                </div>
-                {updateResult.output && <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-3 font-mono text-xs text-gray-100">{updateResult.output}</pre>}
+            <div className="space-y-3 border-t border-gray-200 pt-3">
+              <div className="flex flex-wrap gap-2" role="tablist">
+                <button type="button" role="tab" aria-selected={updateView === 'latest'} onClick={() => showUpdateView('latest')} className={updateView === 'latest' ? 'btn-primary text-xs' : 'btn-secondary text-xs'} title="Log of the most recent update run.">Latest run</button>
+                <button type="button" role="tab" aria-selected={updateView === 'history'} onClick={() => showUpdateView('history')} className={updateView === 'history' ? 'btn-primary text-xs' : 'btn-secondary text-xs'} title="Every update run on this controller, by date.">History</button>
               </div>
-            )}
+              {updateView === 'latest' && updateResult && (
+                <div className={`rounded-md border p-3 text-sm ${updateResult.error ? 'border-red-200 bg-red-50 text-red-800' : updateResult.running ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-green-200 bg-green-50 text-green-900'}`}>
+                  <div className="flex items-center gap-2 font-medium">
+                    {updateResult.running && <span className="spinner" aria-hidden="true"></span>}
+                    {updateResult.error ? updateResult.error : updateResult.running ? 'Stack Manager update is running…' : (updateResult.note || 'Update completed.')}
+                  </div>
+                  {updateResult.output && <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-3 font-mono text-xs text-gray-100">{updateResult.output}</pre>}
+                </div>
+              )}
+              {updateView === 'latest' && !updateResult && <p className="text-sm text-gray-500">No update has been run from this page yet.</p>}
+              {updateView === 'history' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-gray-500">Each update run is kept separately. The newest 30 are kept.</p>
+                    <button type="button" onClick={loadUpdateHistory} disabled={!!updateHistoryBusy} className="btn-secondary inline-flex items-center gap-2 text-xs" title="Reload the run list.">{updateHistoryBusy === 'list' && <span className="spinner" aria-hidden="true"></span>}Refresh</button>
+                  </div>
+                  {updateHistory?.error && <div className="text-sm text-red-700">{updateHistory.error}</div>}
+                  {Array.isArray(updateHistory) && updateHistory.length === 0 && <p className="text-sm text-gray-500">No update runs recorded on this controller yet.</p>}
+                  {Array.isArray(updateHistory) && groupUpdateRunsByDay(updateHistory).map(day => (
+                    <div key={day.label}>
+                      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{day.label}</div>
+                      <ul className="divide-y divide-gray-100 rounded-md border border-gray-200">
+                        {day.runs.map(run => (
+                          <li key={run.id} className="p-2">
+                            <button type="button" onClick={() => openUpdateHistoryRun(run)} className="flex w-full flex-wrap items-center gap-2 text-left text-sm" title="Show or hide this run's log.">
+                              <span className="font-mono text-gray-800">{new Date(run.time).toLocaleTimeString()}</span>
+                              <Badge tone={updateRunTone(run.result)}>{run.result}</Badge>
+                              {run.commit && <span className="rounded-md bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-700">{run.commit}</span>}
+                              {run.current && <span className="text-xs text-gray-500">latest</span>}
+                              {updateHistoryBusy === run.id && <span className="spinner" aria-hidden="true"></span>}
+                              <span className="ml-auto text-xs text-blue-700">{updateHistoryRun?.id === run.id ? 'Hide log' : 'View log'}</span>
+                            </button>
+                            {updateHistoryRun?.id === run.id && (
+                              updateHistoryRun.error
+                                ? <div className="mt-2 text-sm text-red-700">{updateHistoryRun.error}</div>
+                                : <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-3 font-mono text-xs text-gray-100">{updateHistoryRun.output || '(empty log)'}</pre>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2644,7 +2731,7 @@ export default function Settings() {
                     <span className="font-medium">Deploy NPM from the Stack Catalog.</span> Go to <Link to="/catalog" className="underline text-blue-700">Stack Catalog</Link>, search for <code className="rounded bg-gray-100 px-1">nginx-proxy-manager</code>, and click <span className="font-medium">Spin it Up</span>. It binds ports 80 (HTTP), 443 (HTTPS), and 81 (admin).
                   </li>
                   <li>
-                    <span className="font-medium">Resolve port conflicts.</span> If Stack Manager's web container also binds port 80, change <code className="rounded bg-gray-100 px-1">WEB_HTTP_PORT</code> in <Link to="/settings" onClick={() => {}} className="underline text-blue-700">Settings &gt; General</Link> to a different port or set it to <code className="rounded bg-gray-100 px-1">0</code> to disable. Restart the stack afterward.
+                    <span className="font-medium">Resolve port conflicts.</span> If Stack Manager's web container also binds port 80, change <code className="rounded bg-gray-100 px-1">WEB_HTTP_PORT</code> in <Link to="/settings?tab=general" className="underline text-blue-700">Settings &gt; General</Link> to a different port or set it to <code className="rounded bg-gray-100 px-1">0</code> to disable. Restart the stack afterward.
                   </li>
                   <li>
                     <span className="font-medium">Log into NPM admin.</span> Open <code className="rounded bg-gray-100 px-1">http://&lt;host-ip&gt;:81</code>. Default credentials: <code className="rounded bg-gray-100 px-1">admin@example.com</code> / <code className="rounded bg-gray-100 px-1">changeme</code>. <strong>Change the password immediately.</strong>
@@ -3137,7 +3224,7 @@ export default function Settings() {
                       <li><strong>csfpost.sh</strong> runs <code className="rounded bg-gray-100 px-1">systemctl restart docker</code> after every <code className="rounded bg-gray-100 px-1">csf -r</code> so Docker cleanly re-creates its chains.</li>
                       <li><strong>csfpre.sh</strong> saves the iptables state before CSF flushes, as a safety backup.</li>
                     </ul>
-                    <p className="mt-2">If container networking ever breaks after a CSF restart, run <code className="rounded bg-gray-100 px-1">systemctl restart docker</code> on the host (or use the Restart Docker button in Docker Settings).</p>
+                    <p className="mt-2">If networking breaks after a CSF restart, use <Link to="/settings?tab=docker" className="font-medium text-blue-700 underline">Docker Settings</Link> and choose Restart Docker.</p>
                   </div>
 
                   <div>
@@ -3171,7 +3258,7 @@ export default function Settings() {
                     <h4 className="font-semibold text-gray-950">Troubleshooting</h4>
                     <ul className="mt-1 list-disc space-y-1 pl-5">
                       <li><strong>Locked out?</strong> If testing mode was on, wait 5 minutes. If not, access the server via console/IPMI and run <code className="rounded bg-gray-100 px-1">csf -x</code> to disable the firewall temporarily.</li>
-                      <li><strong>Docker containers can't reach the internet?</strong> Run <code className="rounded bg-gray-100 px-1">systemctl restart docker</code> on the host. CSF may have flushed Docker's iptables chains.</li>
+                      <li><strong>Docker containers can't reach the internet?</strong> If CSF flushed Docker’s network rules, use Restart Docker in <Link to="/settings?tab=docker" className="font-medium text-blue-700 underline">Docker Settings</Link>.</li>
                       <li><strong>LFD keeps blocking legitimate IPs?</strong> Add them to csf.ignore (not csf.allow — ignore prevents the block; allow overrides it after the fact).</li>
                       <li><strong>High CPU from LFD?</strong> Set <code className="rounded bg-gray-100 px-1">PT_USERMEM</code> and <code className="rounded bg-gray-100 px-1">PT_USERTIME</code> to 0 in csf.conf to disable process tracking if you don't need it.</li>
                     </ul>
@@ -3248,6 +3335,33 @@ function ScheduleActionResult({ result, onDismiss }) {
       </pre>
     </div>
   );
+}
+
+// Update now is offered only when the controller is behind its upstream or the
+// upstream could not be read; an up-to-date controller has nothing to apply.
+function selfUpdateAvailable(info, result) {
+  if (!info || info.error || result?.running) return false;
+  if (Number(info.behind) > 0) return true;
+  return !info.remote || info.remote === 'unknown';
+}
+
+function updateRunTone(result) {
+  if (result === 'ok') return 'green';
+  if (result === 'failed') return 'red';
+  if (result === 'running') return 'blue';
+  if (result === 'incomplete') return 'violet';
+  return 'gray';
+}
+
+function groupUpdateRunsByDay(runs) {
+  const days = [];
+  for (const run of runs) {
+    const label = new Date(run.time).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+    const last = days[days.length - 1];
+    if (last && last.label === label) last.runs.push(run);
+    else days.push({ label, runs: [run] });
+  }
+  return days;
 }
 
 function Badge({ tone = 'gray', children }) {

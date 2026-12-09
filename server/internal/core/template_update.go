@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,19 +50,26 @@ func writeTemplateProvenance(projectDir, templateID string) error {
 	if err != nil {
 		return fmt.Errorf("read compose for template provenance: %w", err)
 	}
-	payload, err := json.MarshalIndent(templateProvenance{
-		TemplateID:     templateID,
-		TemplateSHA256: composeSHA256([]byte(tmpl.ComposeContent)),
-		ComposeSHA256:  composeSHA256(content),
-	}, "", "  ")
+	payload, err := encodeTemplateProvenance(templateID, tmpl.ComposeContent, content)
 	if err != nil {
-		return fmt.Errorf("encode template provenance: %w", err)
+		return err
 	}
-	payload = append(payload, '\n')
 	if err := os.WriteFile(filepath.Join(projectDir, templateProvenanceFile), payload, 0640); err != nil {
 		return fmt.Errorf("write template provenance: %w", err)
 	}
 	return nil
+}
+
+func encodeTemplateProvenance(templateID, templateCompose string, installedCompose []byte) ([]byte, error) {
+	payload, err := json.MarshalIndent(templateProvenance{
+		TemplateID:     templateID,
+		TemplateSHA256: composeSHA256([]byte(templateCompose)),
+		ComposeSHA256:  composeSHA256(installedCompose),
+	}, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode template provenance: %w", err)
+	}
+	return append(payload, '\n'), nil
 }
 
 func templateForManagedProject(project *Project) (StackTemplate, templateProvenance, error) {
@@ -207,7 +215,7 @@ func parseEnvMap(s string) map[string]string {
 // newEnvKeys lists keys present in the template's env but not in the project's
 // current .env — the settings a template update would introduce.
 func newEnvKeys(existing, template string) []string {
-	have := parseEnvMap(existing)
+	have := readEnvContentKeys(existing)
 	var keys []string
 	seen := map[string]bool{}
 	for _, line := range strings.Split(template, "\n") {
@@ -223,37 +231,29 @@ func newEnvKeys(existing, template string) []string {
 	return keys
 }
 
-// mergeEnvKeepingValues rebuilds the .env from the template (so new keys and
-// comments come in) but preserves every value the user already set. Existing
-// keys the template dropped are appended at the end so nothing is lost.
+// Preserve the entire operator file, including quoting, comments, and settings
+// the new template does not use. Append only assignments for new catalog keys.
 func mergeEnvKeepingValues(existing, template string) string {
-	have := parseEnvMap(existing)
-	used := map[string]bool{}
-	var out []string
-	for _, line := range strings.Split(strings.TrimRight(template, "\n"), "\n") {
-		k := envKey(line)
-		if k != "" {
-			if v, ok := have[k]; ok {
-				out = append(out, k+"="+v)
-				used[k] = true
-				continue
-			}
+	if existing == "" {
+		return template
+	}
+	have := readEnvContentKeys(existing)
+	var additions []string
+	for _, line := range strings.Split(template, "\n") {
+		key := envKey(line)
+		if key == "" {
+			continue
 		}
-		out = append(out, line)
-	}
-	// Preserve existing keys the template no longer defines.
-	var extra []string
-	for _, line := range strings.Split(existing, "\n") {
-		k := envKey(line)
-		if k != "" && !used[k] {
-			extra = append(extra, line)
+		if _, ok := have[key]; ok {
+			continue
 		}
+		have[key] = struct{}{}
+		additions = append(additions, line)
 	}
-	if len(extra) > 0 {
-		out = append(out, "", "# --- preserved from your previous .env ---")
-		out = append(out, extra...)
+	if len(additions) == 0 {
+		return existing
 	}
-	return strings.Join(out, "\n") + "\n"
+	return existing + "\n# Added by the catalog template update\n" + strings.Join(additions, "\n") + "\n"
 }
 
 // PreviewTemplateUpdate reports whether an explicitly template-managed,
@@ -283,53 +283,182 @@ func composeHasGPU(compose string) bool {
 	return strings.Contains(c, "driver: nvidia") || strings.Contains(c, "[gpu]") || strings.Contains(c, "- gpu")
 }
 
-// ApplyTemplateUpdate rewrites an explicitly template-managed, unmodified
-// project's compose.yml and migrates its .env. The old files are backed up
-// (.bak-<timestamp>) first. The caller recreates the stack after.
+// ApplyTemplateUpdate updates the catalog-managed files while preserving
+// operator environment settings. Changed files are backed up before writes.
 func (e *Engine) ApplyTemplateUpdate(project *Project) (*TemplateUpdatePreview, error) {
 	tmpl, _, err := templateForManagedProject(project)
 	if err != nil {
 		return nil, fmt.Errorf("catalog template update unavailable: %w", err)
 	}
-	ts := time.Now().UTC().Format("20060102-150405")
-
-	if project.ComposeFile == "" {
-		return nil, fmt.Errorf("project has no compose file to update")
+	curCompose, err := os.ReadFile(project.ComposeFile)
+	if err != nil {
+		return nil, fmt.Errorf("read compose: %w", err)
 	}
-	curCompose, _ := os.ReadFile(project.ComposeFile)
 	if persistentMountsChanged(string(curCompose), tmpl.ComposeContent) {
 		return nil, fmt.Errorf("refusing catalog template apply: it changes service mount topology; review and migrate compose.yml manually")
 	}
-	if len(curCompose) > 0 {
-		if err := os.WriteFile(project.ComposeFile+".bak-"+ts, curCompose, 0640); err != nil {
+	envPath := filepath.Join(project.Dir, ".env")
+	curEnv, err := os.ReadFile(envPath)
+	envExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	merged := mergeEnvKeepingValues(string(curEnv), tmpl.EnvContent)
+	composeChanged := string(curCompose) != tmpl.ComposeContent
+	envChanged := string(curEnv) != merged
+	ts := time.Now().UTC().Format(templateBackupTimestamp)
+	if composeChanged {
+		if err := backUpTemplateFile(project.ComposeFile, ts, curCompose, 0640); err != nil {
 			return nil, fmt.Errorf("back up compose: %w", err)
 		}
 	}
-	if err := os.WriteFile(project.ComposeFile, []byte(tmpl.ComposeContent), 0640); err != nil {
-		return nil, fmt.Errorf("write compose: %w", err)
-	}
-
-	envPath := filepath.Join(project.Dir, ".env")
-	curEnv, _ := os.ReadFile(envPath)
-	if len(curEnv) > 0 {
-		if err := os.WriteFile(envPath+".bak-"+ts, curEnv, 0600); err != nil {
+	if envChanged && envExists {
+		if err := backUpTemplateFile(envPath, ts, curEnv, 0600); err != nil {
 			return nil, fmt.Errorf("back up .env: %w", err)
 		}
 	}
-	merged := mergeEnvKeepingValues(string(curEnv), tmpl.EnvContent)
-	if err := os.WriteFile(envPath, []byte(merged), 0600); err != nil {
-		return nil, fmt.Errorf("write .env: %w", err)
+	var changes []catalogFileChange
+	if composeChanged {
+		changes = append(changes, catalogFileChange{project.ComposeFile, curCompose, []byte(tmpl.ComposeContent), 0640, true})
 	}
-	if err := writeTemplateProvenance(project.Dir, tmpl.ID); err != nil {
+	if envChanged {
+		changes = append(changes, catalogFileChange{envPath, curEnv, []byte(merged), 0600, envExists})
+	}
+	if composeChanged {
+		provenancePath := filepath.Join(project.Dir, templateProvenanceFile)
+		original, err := os.ReadFile(provenancePath)
+		if err != nil {
+			return nil, fmt.Errorf("read template provenance: %w", err)
+		}
+		replacement, err := encodeTemplateProvenance(tmpl.ID, tmpl.ComposeContent, []byte(tmpl.ComposeContent))
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, catalogFileChange{provenancePath, original, replacement, 0640, true})
+	}
+	if err := writeCatalogChanges(changes); err != nil {
 		return nil, err
 	}
-
 	return &TemplateUpdatePreview{
 		HasTemplate:    true,
 		TemplateID:     tmpl.ID,
 		TemplateName:   tmpl.Name,
-		ComposeChanged: true,
+		ComposeChanged: composeChanged,
 		NewEnvKeys:     newEnvKeys(string(curEnv), tmpl.EnvContent),
 		GPUApplied:     composeHasGPU(string(curCompose)),
 	}, nil
+}
+
+type catalogFileChange struct {
+	path     string
+	old, new []byte
+	mode     os.FileMode
+	existed  bool
+}
+
+// Keep existing file ownership and permissions. Restore the attempted files in
+// reverse order if an in-place write fails, retaining the timestamped backups.
+func writeCatalogChanges(changes []catalogFileChange) error {
+	for i, change := range changes {
+		if err := os.WriteFile(change.path, change.new, change.mode); err != nil {
+			result := fmt.Errorf("write catalog file %s: %w", filepath.Base(change.path), err)
+			for j := i; j >= 0; j-- {
+				attempted := changes[j]
+				var restoreErr error
+				if attempted.existed {
+					restoreErr = os.WriteFile(attempted.path, attempted.old, attempted.mode)
+				} else {
+					restoreErr = os.Remove(attempted.path)
+					if os.IsNotExist(restoreErr) {
+						restoreErr = nil
+					}
+				}
+				if restoreErr != nil {
+					result = errors.Join(result, fmt.Errorf("restore %s: %w", filepath.Base(attempted.path), restoreErr))
+				}
+			}
+			return result
+		}
+	}
+	return nil
+}
+
+const (
+	templateBackupTimestamp = "20060102-150405.000000000"
+	templateBackupsToKeep   = 3
+)
+
+func backUpTemplateFile(path, timestamp string, content []byte, mode os.FileMode) error {
+	backup := path + ".bak-" + timestamp
+	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(content)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return errors.Join(err, os.Remove(backup))
+	}
+	return nil
+}
+
+// pruneTemplateBackups touches only regular files in this project's catalog
+// backup naming scheme. Keep older second-resolution backups eligible, too.
+func pruneTemplateBackups(path string) (int, error) {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	prefix := filepath.Base(path) + ".bak-"
+	var backups []string
+	for _, entry := range entries {
+		stamp, match := strings.CutPrefix(entry.Name(), prefix)
+		if !match || !entry.Type().IsRegular() {
+			continue
+		}
+		created, err := time.Parse(templateBackupTimestamp, stamp)
+		if err == nil && created.Format(templateBackupTimestamp) == stamp {
+			backups = append(backups, entry.Name())
+			continue
+		}
+		const previousFormat = "20060102-150405"
+		created, err = time.Parse(previousFormat, stamp)
+		if err == nil && created.Format(previousFormat) == stamp {
+			backups = append(backups, entry.Name())
+		}
+	}
+	var removeErr error
+	var removed int
+	for _, name := range backups[:max(0, len(backups)-templateBackupsToKeep)] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			removeErr = errors.Join(removeErr, err)
+		} else if err == nil {
+			removed++
+		}
+	}
+	return removed, removeErr
+}
+
+// RecreateFromTemplate serializes catalog upgrades through recreation and backup
+// retention. Failed recreations keep every restore point.
+func (e *Engine) RecreateFromTemplate(project *Project) (*TemplateUpdatePreview, *OpResult, error) {
+	e.templateUpdateMu.Lock()
+	defer e.templateUpdateMu.Unlock()
+	applied, err := e.ApplyTemplateUpdate(project)
+	if err != nil {
+		return nil, nil, err
+	}
+	result := e.ExecCompose(project, "up", "-d", "--force-recreate")
+	if !result.Success {
+		return applied, result, nil
+	}
+	composeRemoved, composeErr := pruneTemplateBackups(project.ComposeFile)
+	envRemoved, envErr := pruneTemplateBackups(filepath.Join(project.Dir, ".env"))
+	if removed := composeRemoved + envRemoved; removed > 0 {
+		result.Output += fmt.Sprintf("\nRemoved %d older catalog backup files. Kept the newest %d per file.\n", removed, templateBackupsToKeep)
+	}
+	if errors.Join(composeErr, envErr) != nil {
+		result.Output += "\nWARNING: catalog backup cleanup was incomplete. Check project directory permissions.\n"
+	}
+	return applied, result, nil
 }

@@ -27,6 +27,7 @@ function parsePublishedPorts(project) {
 import { useFollowingScroll } from '../hooks/useFollowingScroll';
 import { containerPortsString } from '../utils/hostPorts';
 import { projectState, projectStateTone, stateTone } from '../utils/projectState';
+import { projectConfigApplyLabel } from '../utils/projectConfigApply';
 import { projectActionBlockedReason, updateStatusLabel, updateStatusTone } from '../utils/updateEligibility';
 import { DEFAULT_MANUAL_ACTION_TIMEOUT_SECONDS } from '../utils/manualActionTimeout';
 import ProjectActionButton from '../components/ProjectActionButton.js';
@@ -39,8 +40,8 @@ const TABS = ['overview', 'config', 'docs', 'sessions', 'sources', 'watch', 'log
 const ACTIONS = [
   { key: 'update', label: 'Update', title: 'Pull and recreate containers, unless an update hook exists.' },
   { key: 'pull', label: 'Pull', title: 'Pull images without restarting containers.' },
-  { key: 'up', label: 'Start', title: 'Run docker compose up -d.' },
-  { key: 'restart', label: 'Restart', title: 'Restart project containers.' },
+  { key: 'up', label: 'Start', title: 'Start the stack and recreate containers whose Compose configuration changed.' },
+  { key: 'restart', label: 'Restart', title: 'Restart the existing project containers.' },
   { key: 'down', label: 'Stop', title: 'Run docker compose down.' },
 ];
 
@@ -217,13 +218,13 @@ export default function ProjectDetail() {
       setActionResult({ status: 'error', label: 'update from template', error: 'This catalog template changes persistent storage mounts. Review and migrate compose.yml manually; Stack Manager will not overwrite it.' });
       return;
     }
-    if (!window.confirm(`Update "${name}" to the current "${tmplUpdate?.template_name || 'catalog'}" template? Its compose.yml is rewritten from the template and your .env values are kept (new template keys are added). The old compose.yml and .env are backed up, then the stack is recreated.`)) return;
+    if (!window.confirm(`Update "${name}" to the current "${tmplUpdate?.template_name || 'catalog'}" template? Its compose.yml is rewritten from the template and your .env values are kept (new template keys are added). Changed configuration files are backed up. After successful recreation, the three newest catalog backups of each file are kept.`)) return;
     setApplyingTmpl(true);
     setActionResult({ status: 'running', label: 'update from template' });
     try {
       const res = await projects.applyTemplateUpdate(name);
       const rc = res.data?.recreate;
-      setActionResult({ status: rc && !rc.success ? 'error' : 'done', label: 'update from template', result: { output: (rc?.output || '') + '\nCompose rewritten from template; .env migrated (backups saved as .bak). ' } });
+      setActionResult({ status: rc && !rc.success ? 'error' : 'done', label: 'update from template', result: { output: (rc?.output || '') + '\nCatalog configuration applied. Backups are saved for changed files.' } });
       await fetchProject();
       loadTmplUpdate();
     } catch (err) {
@@ -679,7 +680,15 @@ export default function ProjectDetail() {
           {activeTab === 'overview' && isCallback && (
             <QueuedCommands commands={agentCommands} agentName={sourceInfo.name} onRefresh={() => loadAgentCommands(sourceInfo.agentId)} />
           )}
-          {activeTab === 'config' && <ConfigEditor projectName={name} sourceAgentId={sourceInfo.agentId} />}
+          {activeTab === 'config' && !isCallback && (
+            <ConfigEditor
+              key={`${sourceInfo.agentId || 'local'}:${name}`}
+              project={project}
+              sourceAgentId={sourceInfo.agentId}
+              actionRunning={actionResult?.status === 'running'}
+              onApplyConfiguration={() => runAction('up')}
+            />
+          )}
 
           {activeTab === 'docs' && <ProjectDocs docs={tabData || project.documentation || []} projectName={name} sourceAgentId={sourceInfo.agentId} />}
 
@@ -1106,13 +1115,18 @@ function ProjectDocs({ docs, projectName, sourceAgentId }) {
   );
 }
 
-function ConfigEditor({ projectName, sourceAgentId }) {
+function ConfigEditor({ project, sourceAgentId, actionRunning, onApplyConfiguration }) {
+  const projectName = project.name;
   const api = projectsForSource(sourceAgentId);
   const [files, setFiles] = useState([]);
   const [selectedFile, setSelectedFile] = useState('');
   const [content, setContent] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingFile, setLoadingFile] = useState(false);
+  const [fileLoaded, setFileLoaded] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [savedFile, setSavedFile] = useState('');
   const [message, setMessage] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -1121,6 +1135,7 @@ function ConfigEditor({ projectName, sourceAgentId }) {
   // window losing focus). They're only cleared on Save or Discard — never lost
   // just because the editor left the screen.
   const draftKey = (file) => `cm_cfgdraft:${projectName}:${file}`;
+  const applyLabel = projectConfigApplyLabel(project, selectedFile);
 
   useEffect(() => {
     const load = async () => {
@@ -1138,11 +1153,19 @@ function ConfigEditor({ projectName, sourceAgentId }) {
   }, [projectName]);
 
   useEffect(() => {
-    if (!selectedFile) return;
+    if (!selectedFile) return undefined;
+    let cancelled = false;
+    setLoadingFile(true);
+    setFileLoaded(false);
+    setSavedFile('');
+    setDirty(false);
+    setMessage('');
     const load = async () => {
       try {
         const res = await api.fileContent(projectName, selectedFile);
+        if (cancelled) return;
         const server = res.data?.content || '';
+        setFileLoaded(true);
         let draft = null;
         try { draft = localStorage.getItem(draftKey(selectedFile)); } catch {}
         if (draft !== null && draft !== server) {
@@ -1156,25 +1179,40 @@ function ConfigEditor({ projectName, sourceAgentId }) {
           setMessage('');
         }
       } catch (err) {
+        if (cancelled) return;
         setContent('');
         setMessage('Failed to load: ' + err.message);
+      } finally {
+        if (!cancelled) setLoadingFile(false);
       }
     };
     load();
+    return () => { cancelled = true; };
   }, [selectedFile, projectName, reloadTick]);
 
   const save = async () => {
     setSaving(true);
     setMessage('');
     try {
-      const res = await api.saveFile(projectName, selectedFile, content);
+      await api.saveFile(projectName, selectedFile, content);
       setDirty(false);
       try { localStorage.removeItem(draftKey(selectedFile)); } catch {}
-      setMessage(res.data?.hint || 'Saved.');
+      setSavedFile(selectedFile);
+      setMessage(`Saved ${selectedFile}.`);
     } catch (err) {
       setMessage('Error: ' + err.message);
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
+  };
+
+  const apply = async () => {
+    setApplying(true);
+    try {
+      await onApplyConfiguration();
+    } finally {
+      setApplying(false);
+    }
   };
 
   const discard = () => {
@@ -1187,19 +1225,42 @@ function ConfigEditor({ projectName, sourceAgentId }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <Field label="File" title="Select a project config file to edit.">
-          <select className="input w-64" value={selectedFile} onChange={e => { setSelectedFile(e.target.value); }}>
+          <select className="input w-64" value={selectedFile} disabled={saving || applying} onChange={e => {
+            setLoadingFile(true);
+            setSelectedFile(e.target.value);
+          }}>
             {files.map(f => <option key={f.name} value={f.name}>{f.name} ({(f.size / 1024).toFixed(1)} KB)</option>)}
           </select>
         </Field>
-        <button className="btn-primary" disabled={!dirty || saving} onClick={save} title="Save the file. A .bak backup is created automatically.">{saving ? 'Saving...' : 'Save'}</button>
-        <button className="btn-secondary" disabled={!dirty} onClick={discard} title="Reload the file from disk and discard your unsaved changes.">Discard</button>
+        <button className="btn-primary" disabled={!dirty || loadingFile || saving || applying} onClick={save} title="Save the file. A .bak backup is created automatically.">{saving ? 'Saving...' : 'Save'}</button>
+        <button className="btn-secondary" disabled={!dirty || loadingFile || saving || applying} onClick={discard} title="Reload the file from disk and discard your unsaved changes.">Discard</button>
       </div>
-      {message && <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">{message}</div>}
+      {message && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <span role="status">{message}</span>
+          {savedFile === selectedFile && applyLabel && !dirty && (
+            <ProjectActionButton
+              type="button"
+              project={project}
+              action="up"
+              disabled={applying || actionRunning}
+              disabledReason="Wait for the current project action to finish."
+              className="mini-button"
+              title="Start the project and recreate containers with changed Compose settings."
+              onClick={apply}
+            >
+              {applyLabel}
+            </ProjectActionButton>
+          )}
+        </div>
+      )}
       {dirty && <div className="text-xs text-amber-700">Unsaved changes.</div>}
       <textarea
         className="w-full rounded-md border border-gray-700 bg-gray-950 p-3 font-mono text-xs leading-relaxed text-gray-100"
         rows={24}
         spellCheck={false}
+        title="Edit the selected project configuration file."
+        disabled={!fileLoaded || loadingFile || saving || applying}
         value={content}
         onChange={e => {
           const v = e.target.value;
@@ -1208,9 +1269,6 @@ function ConfigEditor({ projectName, sourceAgentId }) {
           try { localStorage.setItem(draftKey(selectedFile), v); } catch {}
         }}
       />
-      <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-        After saving, run <code className="rounded bg-white/60 px-1">docker compose up -d</code> from the Shell tab or click Start/Restart to apply compose changes. <code className="rounded bg-white/60 px-1">.env</code> changes apply on the next container recreate.
-      </div>
     </div>
   );
 }

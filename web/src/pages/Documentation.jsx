@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { projects, stackTemplates } from '../api/client';
+import TemplateEnvironment from '../components/TemplateEnvironment';
+import { templateEnvironment } from '../utils/templateEnvironment';
 
 const CATEGORY_LABELS = {
   ai: 'AI',
@@ -170,16 +172,18 @@ const enhancedGuides = {
     ],
   },
   firecrawl: {
-    fit: 'Search, scrape, crawl, extract, screenshots, and agent web context API.',
+    fit: 'Self-hosted API for web search, scraping, crawling, and web context for agents.',
     setup: [
-      'Set FIRECRAWL_POSTGRES_PASSWORD and BULL_AUTH_KEY.',
-      'Add model provider settings only when using AI extraction features.',
-      'Call the API on FIRECRAWL_PORT after startup.',
+      'Set FIRECRAWL_POSTGRES_PASSWORD and BULL_AUTH_KEY. Leave provider settings blank for a first Markdown scrape.',
+      'Set SEARXNG_ENDPOINT to the SearXNG base URL if you want SearXNG results. Firecrawl adds /search and requires JSON output in SearXNG.',
+      'For native Ollama, use a reachable URL ending in :11434/api (or the equivalent behind your proxy) and set MODEL_NAME to an installed model.',
+      'After start, check API readiness and run a Markdown scrape on FIRECRAWL_PORT. Test search or AI output separately if configured.',
     ],
-    caution: 'Self-hosting does not include Firecrawl cloud anti-blocking; use proxies, rate limits, and private access.',
+    caution: 'With USE_DB_AUTHENTICATION=false the main API is unauthenticated. BULL_AUTH_KEY protects queue administration only. Keep the API on a trusted network.',
     links: [
-      ['GitHub', 'https://github.com/firecrawl/firecrawl'],
-      ['Self-hosting', 'https://github.com/firecrawl/firecrawl/blob/main/SELF_HOST.md'],
+      ['Stack Manager Firecrawl guide', 'https://github.com/arphost-com/Stack-Manager/blob/main/docs/AI_STACKS.md#firecrawl-firecrawl'],
+      ['Firecrawl self-hosting', 'https://docs.firecrawl.dev/contributing/self-host'],
+      ['SearXNG JSON search', 'https://docs.searxng.org/dev/search_api.html'],
     ],
   },
   crawl4ai: {
@@ -432,6 +436,7 @@ export default function Documentation() {
       template.source,
       ...(template.tags || []),
       ...guide.setup,
+      ...templateEnvironment(template).map(field => field.key),
       guide.caution,
     ].filter(Boolean).join(' ').toLowerCase().includes(q);
   });
@@ -662,6 +667,7 @@ function ProjectDoc({ template }) {
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-gray-700">
         {guide.setup.map(item => <li key={item}>{item}</li>)}
       </ul>
+      <div className="mt-3"><TemplateEnvironment template={template} /></div>
       <p className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-sm leading-6 text-blue-900">{guide.caution}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {guide.links.map(([label, href]) => <DocLink key={href} href={href} compact>{label}</DocLink>)}
@@ -672,24 +678,16 @@ function ProjectDoc({ template }) {
 
 function buildGuide(template) {
   const enhanced = enhancedGuides[template.id] || {};
-  const envKeys = parseEnvKeys(template.env_content || '');
   return {
     fit: enhanced.fit || template.description || `${template.name} stack template.`,
-    setup: enhanced.setup || defaultSetup(template, envKeys),
+    setup: enhanced.setup || defaultSetup(template),
     caution: enhanced.caution || template.notes || defaultCaution(template),
     links: enhanced.links || defaultLinks(template),
   };
 }
 
-function defaultSetup(template, envKeys) {
+function defaultSetup(template) {
   const setup = [];
-  if (envKeys.length > 0) {
-    const preview = envKeys.slice(0, 8).join(', ');
-    const suffix = envKeys.length > 8 ? `, and ${envKeys.length - 8} more` : '';
-    setup.push(`Review .env values before launch: ${preview}${suffix}.`);
-  } else {
-    setup.push('Review the compose.yml before launch; this template has no default .env values.');
-  }
   if (template.image) {
     setup.push(`Confirm the image/tag is appropriate for your host: ${template.image}.`);
   }
@@ -709,14 +707,6 @@ function defaultLinks(template) {
   const imageLink = imageDocsLink(template.image);
   if (imageLink) links.push(['Image', imageLink]);
   return links.length > 0 ? links : [['Docker Compose', 'https://docs.docker.com/compose/']];
-}
-
-function parseEnvKeys(content) {
-  return content.split('\n')
-    .map(line => line.trim())
-    .filter(line => line && !line.startsWith('#') && line.includes('='))
-    .map(line => line.replace(/^export\s+/, '').split('=')[0].trim())
-    .filter(Boolean);
 }
 
 function imageDocsLink(image = '') {
@@ -803,12 +793,12 @@ export function StackManagerDocs() {
 
       <DocSection title="Platform features">
         <ul className="list-disc space-y-1.5 pl-5 text-sm leading-6 text-gray-700">
-          <li><strong>Manage multiple servers</strong> — the dashboard&rsquo;s <em>All Servers</em> selector shows the local controller plus every connected server. Add them in Settings &rsquo; Agents as a <em>peer</em> (another full controller, by URL + API key), an <em>inbound/both agent</em> (managed live), or a <em>callback agent</em> (behind NAT — pushes inventory and runs queued commands on check-in).</li>
+          <li><strong>Manage multiple servers</strong> — the dashboard&rsquo;s <em>All Servers</em> selector shows the local controller plus every connected server. Add them in <Link to="/settings?tab=agents" className="text-blue-700 underline">Settings &gt; Agents</Link> as a <em>peer</em> (another full controller, by URL + API key), an <em>inbound/both agent</em> (managed live), or a <em>callback agent</em> (behind NAT — pushes inventory and runs queued commands on check-in).</li>
           <li><strong>Open &amp; manage remote projects</strong> — click any project in All Servers to open it, even on a peer/agent. Peer/inbound projects manage live; callback-agent projects open from the last check-in with a Queued Commands panel. Bulk actions, Create Project, and Prune target the selected server.</li>
-          <li><strong>Reverse proxy (NPM)</strong> — Settings &rsquo; Reverse Proxy deploys Nginx Proxy Manager in one click; add proxied domains, one-click &ldquo;Proxy the Stack Manager UI,&rdquo; or per-project &ldquo;Add to Proxy.&rdquo; Let&rsquo;s Encrypt lives under Settings &rsquo; SSL for non-proxy installs.</li>
+          <li><strong>Reverse proxy (NPM)</strong> — <Link to="/settings?tab=proxy" className="text-blue-700 underline">Settings &gt; Reverse Proxy</Link> deploys Nginx Proxy Manager in one click; add proxied domains, one-click &ldquo;Proxy the Stack Manager UI,&rdquo; or per-project &ldquo;Add to Proxy.&rdquo; Let&rsquo;s Encrypt lives under <Link to="/settings?tab=ssl" className="text-blue-700 underline">Settings &gt; SSL</Link> for non-proxy installs.</li>
           <li><strong>Firewall</strong> — per-project <em>Open Ports (CSF)</em> adds published TCP ports to the host ConfigServer firewall and reloads it.</li>
           <li><strong>Volumes &amp; networks</strong> — each project&rsquo;s Volumes and Networks tabs list what it owns (with in-use containers) and offer a guarded delete scoped to that stack.</li>
-          <li><strong>Naming &amp; clickable ports</strong> — set a friendly server name in Settings &rsquo; General; a project&rsquo;s published ports become clickable links on its Overview.</li>
+          <li><strong>Naming &amp; clickable ports</strong> — set a friendly server name in <Link to="/settings?tab=general" className="text-blue-700 underline">Settings &gt; General</Link>; a project&rsquo;s published ports become clickable links on its Overview.</li>
         </ul>
       </DocSection>
 
@@ -828,23 +818,23 @@ docker compose --env-file .env -f docker-compose.agent.yml up -d --build`}</Code
 
       <DocSection title="Upgrade">
         <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
-          <li><strong>UI (no SSH):</strong> Settings → Update → <em>Update now</em>. Shows how far behind you are, what&rsquo;s in the update, and the live rebuild log through completion. The update helper is installed automatically when the stack starts. Hosts deployed by the GitLab pipeline update through the pipeline instead.</li>
+          <li><strong>Dashboard</strong> <Link to="/settings?tab=update" className="text-blue-700 underline">Settings &gt; Update</Link> → <em>Update now</em>. Shows how far behind you are, what&rsquo;s in the update, and the live rebuild log through completion. The update helper is installed automatically when the stack starts. Hosts deployed by the GitLab pipeline update through the pipeline instead.</li>
           <li><strong>deploy.sh (optional):</strong> <code className="rounded bg-gray-100 px-1">git pull &amp;&amp; ./scripts/deploy.sh</code> does the same as the manual steps and also records the version. It is no longer required, because the server stamps its own version and the helpers install themselves.</li>
           <li><strong>Manual:</strong> <code className="rounded bg-gray-100 px-1">git pull &amp;&amp; ./scripts/prepare-state.sh .env &amp;&amp; docker compose --env-file .env up -d --build</code></li>
-          <li><strong>Controller guard:</strong> Stack Manager&rsquo;s own Compose project is visible on the dashboard but cannot be pulled or updated as an ordinary stack. Use Settings → Update, which verifies the running version after the rebuild.</li>
+          <li><strong>Controller guard:</strong> Stack Manager&rsquo;s own Compose project is visible on the dashboard but cannot be pulled or updated as an ordinary stack. Use <Link to="/settings?tab=update" className="text-blue-700 underline">Settings &gt; Update</Link>, which verifies the running version after the rebuild.</li>
           <li><strong>Dismiss notices:</strong> Dismiss hides an image-update or check-warning notice only until a future check reports it again. It does not pull images, restart containers, or alter Compose files.</li>
           <li><strong>Opt-in checks:</strong> Stack Manager does not scan registries at startup or on a nightly timer. Add an enabled <em>Check for updates</em> schedule to each project that should be checked; <em>Check Scheduled Now</em> uses that same allowlist.</li>
           <li><strong>Registry protection:</strong> repeated update checks within five minutes use the last completed result. If a registry rate limit is reached, Stack Manager stops the remaining scan, preserves known update notices, and shows when another refresh is allowed.</li>
         </ul>
-        <p className="text-sm text-amber-700">Always use <code className="rounded bg-white/60 px-1">up -d --build</code> after pulling — a bare <code className="rounded bg-white/60 px-1">up -d</code> reuses stale images and the footer keeps showing the old version.</p>
+        <p className="text-sm text-amber-700">For a manual source upgrade, use <code className="rounded bg-white/60 px-1">up -d --build</code> after pulling — a bare <code className="rounded bg-white/60 px-1">up -d</code> reuses stale images and the footer keeps showing the old version.</p>
       </DocSection>
 
       <DocSection title="Manual upgrade from an old version">
         <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
           <li><strong>Keep your secrets</strong> — never regenerate <code className="rounded bg-gray-100 px-1">.env</code>; re-running prepare-state only fills placeholders.</li>
-          <li><strong>Settings moved to the DB</strong> (API key, version, timezone, cache TTL, daemon dir, host URL) — seeded from <code className="rounded bg-gray-100 px-1">.env</code> on first boot, so your existing API key keeps working. Edit them under Settings → General afterward.</li>
+          <li><strong>Settings moved to the DB</strong> (API key, version, timezone, cache TTL, daemon dir, host URL) — seeded from <code className="rounded bg-gray-100 px-1">.env</code> on first boot, so your existing API key keeps working. Edit them under <Link to="/settings?tab=general" className="text-blue-700 underline">Settings &gt; General</Link> afterward.</li>
           <li><strong>Never chown</strong> <code className="rounded bg-gray-100 px-1">STATE_DIR/mariadb</code> or <code className="rounded bg-gray-100 px-1">/redis</code> after init, and never recursively chown <code className="rounded bg-gray-100 px-1">DOCKER_ROOT</code>.</li>
-          <li><strong>If CSF was removed</strong>, run <code className="rounded bg-gray-100 px-1">systemctl restart docker</code> (Docker's iptables NAT chain gets flushed with it).</li>
+          <li><strong>If CSF was removed</strong>, use Restart Docker in <Link to="/settings?tab=docker" className="text-blue-700 underline">Docker Settings</Link> to restore Docker’s network rules.</li>
         </ul>
         <p className="text-sm text-gray-600">Details: <DocLink href={`${GH_BASE}/docs/PLATFORM.md`} compact>docs/PLATFORM.md</DocLink>. Troubleshooting: <DocLink href={`${GH_BASE}/docs/TROUBLESHOOTING.md`} compact>docs/TROUBLESHOOTING.md</DocLink></p>
       </DocSection>
@@ -910,7 +900,7 @@ export function GpuDocs() {
 
       <DocSection title="Detect &amp; test the GPU">
         <p className="text-sm leading-6 text-gray-700">
-          <Link to="/settings" className="text-blue-700 underline">Settings &rsquo; GPU</Link> detects the host GPU (vendor, model, driver, CUDA). <strong>Run GPU test</strong> launches a real <code className="rounded bg-gray-100 px-1">--gpus all</code> container and runs <code className="rounded bg-gray-100 px-1">nvidia-smi</code> inside it, so you know passthrough actually works end to end — not just that a driver is present.
+          <Link to="/settings?tab=gpu" className="text-blue-700 underline">Settings &gt; GPU</Link> detects the host GPU (vendor, model, driver, CUDA). <strong>Run GPU test</strong> launches a real <code className="rounded bg-gray-100 px-1">--gpus all</code> container and runs <code className="rounded bg-gray-100 px-1">nvidia-smi</code> inside it, so you know passthrough actually works end to end — not just that a driver is present.
         </p>
       </DocSection>
 

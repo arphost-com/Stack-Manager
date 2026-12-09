@@ -214,7 +214,12 @@ services:
 
   redis:
     image: ${BASE_IMAGE_PREFIX:-}redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD required}"]
+    # Redis only holds sessions and cache, which Stack Manager rebuilds. The
+    # append only file added nothing worth keeping, but a hard reboot that cut
+    # it short stopped Redis and with it the whole stack. RDB snapshots stay on
+    # (written to a temp file and renamed, so a crash cannot leave them half
+    # written); an AOF left on disk from older releases is simply ignored.
+    command: ["redis-server", "--appendonly", "no", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD required}"]
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - type: bind
