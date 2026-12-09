@@ -123,6 +123,7 @@ export default function Settings() {
   const [updateHistoryRun, setUpdateHistoryRun] = useState(null);
   const [updateHistoryBusy, setUpdateHistoryBusy] = useState('');
   const [serverNameInput, setServerNameInput] = useState(null);
+  const [gpuHostName, setGpuHostName] = useState('');
   const [serverNameSaved, setServerNameSaved] = useState(false);
   const [savingServerName, setSavingServerName] = useState(false);
   const [userList, setUserList] = useState([]);
@@ -268,12 +269,15 @@ export default function Settings() {
     if (admin && activeTab === 'gpu') {
       if (!gpuInfo) system.gpu().then(r => setGpuInfo(r.data)).catch(() => setGpuInfo({ available: false }));
       if (!gpuSetup) system.gpuSetupStatus().then(r => setGpuSetup(r.data)).catch(() => setGpuSetup({ helper_installed: false }));
+      if (!gpuHostName) system.info().then(r => setGpuHostName(r.data?.server_name || r.data?.connection_host || '')).catch(() => {});
     }
   }, [admin, activeTab]);
 
   const refreshGpuSetup = () => system.gpuSetupStatus().then(r => setGpuSetup(r.data)).catch(() => {});
 
+  const gpuHostLabel = gpuHostName || 'this controller';
   const runGpuInstall = async () => {
+    if (!window.confirm(`Install the NVIDIA driver and container toolkit on ${gpuHostLabel}?\n\nThis panel always acts on the controller you are signed in to, not on a server picked elsewhere in the dashboard.`)) return;
     setGpuBusy('install'); setGpuSetupResult(null);
     try {
       const r = await system.gpuSetupInstall();
@@ -284,7 +288,7 @@ export default function Settings() {
   };
 
   const runGpuReboot = async () => {
-    if (!window.confirm('Reboot this host now? The dashboard will be briefly unavailable while it restarts.')) return;
+    if (!window.confirm(`Reboot ${gpuHostLabel} now? The dashboard will be briefly unavailable while it restarts.`)) return;
     setGpuBusy('reboot');
     try { await system.gpuSetupReboot(); setGpuSetupResult({ success: true, output: 'Reboot initiated — reconnect in a minute.' }); }
     catch (err) { setGpuSetupResult({ success: false, error: err.message }); }
@@ -292,7 +296,7 @@ export default function Settings() {
   };
 
   const runGpuUninstall = async () => {
-    if (!window.confirm('Remove the NVIDIA driver and container toolkit from this host? (For re-testing the install.)')) return;
+    if (!window.confirm(`Remove the NVIDIA driver and container toolkit from ${gpuHostLabel}? (For re-testing the install.)`)) return;
     setGpuBusy('uninstall'); setGpuSetupResult(null);
     try { const r = await system.gpuSetupUninstall(); setGpuSetupResult(r.data); refreshGpuSetup(); }
     catch (err) { setGpuSetupResult({ success: false, error: err.message }); }
@@ -2284,7 +2288,10 @@ export default function Settings() {
       {admin && activeTab === 'gpu' && (
         <div className="space-y-4">
           <div className="section-panel">
-            <h2 className="text-lg font-semibold text-gray-950">NVIDIA GPU</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold text-gray-950">NVIDIA GPU</h2>
+              <span className="rounded-md bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-700" title="Every action in this panel runs on this host, the controller you are signed in to.">host={gpuHostName || '…'}</span>
+            </div>
             <p className="mt-1 text-sm text-gray-600">
               Detect the host GPU and run a real passthrough test. The test launches a throwaway
               <code className="mx-1 rounded bg-gray-100 px-1">--gpus all</code> container running <code className="rounded bg-gray-100 px-1">nvidia-smi</code>,
