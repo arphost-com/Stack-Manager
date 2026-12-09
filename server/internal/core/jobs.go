@@ -64,6 +64,13 @@ func (m *JobManager) Start(engine *Engine, project *Project, action string, time
 	if timeoutSecs < 0 {
 		return nil, fmt.Errorf("timeout cannot be negative")
 	}
+	// Every job path (dashboard, bulk, schedules) comes through here, so the
+	// controller's own project is refused once for all of them.
+	if engine != nil && engine.IsControllerProject(project) {
+		if msg, blocked := ControllerBlockedAction(action); blocked {
+			return nil, fmt.Errorf("%s", msg)
+		}
+	}
 	id, err := randomJobID()
 	if err != nil {
 		return nil, err

@@ -10,7 +10,13 @@ export const canRunImageUpdate = (project) => updateBlockedReason(project) === '
 
 // Manual Pull downloads images without recreating containers and does not
 // depend on scheduled check results or the automatic update policy.
+export const CONTROLLER_LIFECYCLE_REASON = 'Stack Manager cannot start, stop or restart itself from here: the dashboard would go down mid-request. Use Settings > Update.';
+
 export const projectActionBlockedReason = (project, action) => {
+  if (project?.controller && (action === 'up' || action === 'restart' || action === 'down')) return CONTROLLER_LIFECYCLE_REASON;
+  if ((action === 'down' || action === 'restart') && (project?.containers?.length || 0) === 0) {
+    return action === 'down' ? 'Already stopped: this project has no containers.' : 'Nothing to restart: start the project first.';
+  }
   if (action === 'pull') return project?.controller ? 'Use Settings > Update to update Stack Manager itself.' : '';
   if (action === 'update') {
     if (project?.controller) return 'Use Settings > Update to update Stack Manager itself.';

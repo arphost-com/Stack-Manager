@@ -402,7 +402,11 @@ export default function Settings() {
     try {
       const [status, progress] = await Promise.all([system.updateStatus(), system.updateProgress()]);
       setUpdateInfo(status.data);
-      if (progress.data?.output || progress.data?.running) setUpdateResult(progress.data);
+      // A pipeline-managed host never runs the button update, so any log on
+      // it predates the move to CI; showing it here read like a fresh failure.
+      // It stays available under History.
+      const pipelineManaged = status.data?.vcs === 'ci' || status.data?.vcs === 'none';
+      if (progress.data?.running || (!pipelineManaged && progress.data?.output)) setUpdateResult(progress.data);
       return status.data;
     }
     catch (err) { setUpdateInfo({ error: err.message }); }
@@ -1930,7 +1934,7 @@ export default function Settings() {
                 {ACTIONS.map(action => <option key={action.key} value={action.key}>{action.label}</option>)}
               </select>
             </Field>
-            <Field label="Cadence" title="How often the action runs. All times are UTC.">
+            <Field label="Cadence" title="How often the action runs. Times use the server timezone set under General > TZ, not UTC.">
               <select value={scheduleForm.cadence} onChange={e => setScheduleForm({ ...scheduleForm, cadence: e.target.value })} className="input">
                 <option value="daily">Daily</option>
                 <option value="weekly">Weekly</option>
@@ -3401,9 +3405,9 @@ const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function formatCadence(schedule) {
   const tod = schedule.time_of_day || '00:00';
   switch (schedule.cadence) {
-    case 'daily': return `Daily ${tod} UTC`;
-    case 'weekly': return `${WEEKDAY_LABELS[schedule.day_of_week] || '?'} ${tod} UTC`;
-    case 'monthly': return `${ordinal(schedule.day_of_month)} ${tod} UTC`;
+    case 'daily': return `Daily ${tod} server time`;
+    case 'weekly': return `${WEEKDAY_LABELS[schedule.day_of_week] || '?'} ${tod} server time`;
+    case 'monthly': return `${ordinal(schedule.day_of_month)} ${tod} server time`;
     default: return `${schedule.interval_minutes}m`;
   }
 }

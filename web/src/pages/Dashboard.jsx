@@ -1228,7 +1228,7 @@ export default function Dashboard({ initialTab = 'projects' }) {
                 <th className="py-2">Project</th>
                 <th className="py-2">State</th>
                 <th className="py-2">Sources</th>
-                <th className="py-2">Containers</th>
+                <th className="py-2 pr-4">Containers</th>
                 <th className="py-2">Directory</th>
                 <th className="py-2 text-right">Actions</th>
               </tr>
@@ -1271,7 +1271,7 @@ export default function Dashboard({ initialTab = 'projects' }) {
                   <td className="py-3">
                     <SourceSummary sources={p.image_sources || []} />
                   </td>
-                  <td className="py-3 text-gray-700">{p.containers?.length || 0}</td>
+                  <td className="py-3 pr-4 text-gray-700">{p.containers?.length || 0}</td>
                   <td className="py-3 max-w-[300px] truncate font-mono text-xs text-gray-500" title={p.dir}>{p.dir}</td>
                   <td className="py-3">
                     <div className="flex justify-end gap-1">

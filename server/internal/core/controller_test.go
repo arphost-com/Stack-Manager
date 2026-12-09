@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProjectContainsContainerID(t *testing.T) {
@@ -60,5 +61,35 @@ func TestComposePullKeepsNormalPullForRegistryOnlyProjects(t *testing.T) {
 	args := composePullArgs(&Project{ImageSources: []ImageSource{{Service: "app", Image: "nginx:latest"}}})
 	if got, want := strings.Join(args, " "), "pull"; got != want {
 		t.Fatalf("unexpected registry-only pull args: got %q want %q", got, want)
+	}
+}
+
+func TestControllerLifecycleActionsAreRefused(t *testing.T) {
+	t.Setenv("STACK_MANAGER_PROJECT_NAME", "")
+	engine := NewEngine("/docker", "")
+	called := false
+	engine.dockerExec = func(args ...string) (*ExecResult, error) { called = true; return &ExecResult{}, nil }
+	engine.dockerExecWithTimeout = func(_ time.Duration, args ...string) (*ExecResult, error) {
+		called = true
+		return &ExecResult{}, nil
+	}
+	project := &Project{Name: "stack-manager", Dir: "/docker/stack-manager"}
+	for name, run := range map[string]func(*Project) *OpResult{"up": engine.Up, "down": engine.Down, "restart": engine.Restart} {
+		result := run(project)
+		if result.Success || !strings.Contains(result.Output, "Settings > Update") {
+			t.Fatalf("%s on the controller should be refused, got %+v", name, result)
+		}
+	}
+	if called {
+		t.Fatal("no docker command may run for a refused controller action")
+	}
+	jobs := NewJobManager(nil)
+	for _, action := range []string{"up", "down", "restart", "pull", "update"} {
+		if _, err := jobs.Start(engine, project, action, 0); err == nil {
+			t.Fatalf("job %s on the controller should be refused", action)
+		}
+	}
+	if _, blocked := ControllerBlockedAction("status"); blocked {
+		t.Fatal("status must stay available for the controller")
 	}
 }

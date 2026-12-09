@@ -7,6 +7,32 @@ import (
 
 const ControllerImageActionMessage = "Stack Manager cannot update its own Compose project through stack actions; use Settings > Update"
 
+// ControllerLifecycleActionMessage explains why start, stop and restart are
+// refused for the controller's own project. Stop removed the dashboard's own
+// containers and left the host without a UI until someone used the shell, and
+// restart or up from inside the server container can kill the command midway.
+const ControllerLifecycleActionMessage = "Stack Manager cannot start, stop or restart its own Compose project from stack actions, because the dashboard would go down mid-request; use Settings > Update"
+
+// ControllerBlockedAction reports whether a stack action must be refused for
+// the controller's own project, with the message to show.
+func ControllerBlockedAction(action string) (string, bool) {
+	switch action {
+	case "pull", "update", "check":
+		return ControllerImageActionMessage, true
+	case "up", "down", "restart":
+		return ControllerLifecycleActionMessage, true
+	}
+	return "", false
+}
+
+func controllerLifecycleActionResult(project *Project, action string) *OpResult {
+	name := ""
+	if project != nil {
+		name = project.Name
+	}
+	return &OpResult{Project: name, Action: action, Success: false, Output: ControllerLifecycleActionMessage + "\n", ExitCode: -1}
+}
+
 func controllerImageActionResult(project *Project, action string) *OpResult {
 	name := ""
 	if project != nil {

@@ -119,6 +119,9 @@ func composePullArgs(project *Project) []string {
 
 // Up brings up containers for a project.
 func (e *Engine) Up(project *Project) *OpResult {
+	if e.IsControllerProject(project) {
+		return controllerLifecycleActionResult(project, "up")
+	}
 	if preflight := e.CheckComposeServiceIdentity(project); !preflight.Success {
 		return preflight
 	}
@@ -127,11 +130,17 @@ func (e *Engine) Up(project *Project) *OpResult {
 
 // Down stops and removes containers for a project.
 func (e *Engine) Down(project *Project) *OpResult {
+	if e.IsControllerProject(project) {
+		return controllerLifecycleActionResult(project, "down")
+	}
 	return e.ExecCompose(project, "down")
 }
 
 // Restart restarts containers for a project.
 func (e *Engine) Restart(project *Project) *OpResult {
+	if e.IsControllerProject(project) {
+		return controllerLifecycleActionResult(project, "restart")
+	}
 	return e.ExecCompose(project, "restart")
 }
 
