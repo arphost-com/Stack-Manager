@@ -1084,11 +1084,14 @@ func (s *Store) DisableLocalSchedulesForProject(ctx context.Context, project, re
 	return affected, nil
 }
 
-// ScheduledCheckProjectNames returns local projects explicitly opted into
-// non-mutating registry/source checks through an enabled check schedule.
+// ScheduledCheckProjectNames returns local projects opted into registry and
+// source checks through an enabled check, update or pull schedule. A project
+// that already pulls on a schedule has accepted that registry traffic, so a
+// manifest check adds nothing new; before this, a nightly-updated project
+// never showed whether an update was waiting.
 func (s *Store) ScheduledCheckProjectNames(ctx context.Context) map[string]bool {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT DISTINCT project FROM update_schedules WHERE enabled=TRUE AND agent_id IS NULL AND action='check'`)
+		`SELECT DISTINCT project FROM update_schedules WHERE enabled=TRUE AND agent_id IS NULL AND action IN ('check','update','pull')`)
 	if err != nil {
 		return nil
 	}

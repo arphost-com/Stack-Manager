@@ -1037,7 +1037,7 @@ export default function Settings() {
       day_of_week: schedule.day_of_week ?? 6,
       day_of_month: schedule.day_of_month ?? 1,
       interval_minutes: schedule.interval_minutes || 1440,
-      timeout_seconds: schedule.timeout_seconds || 300,
+      timeout_seconds: schedule.timeout_seconds ?? 300,
       confirm_destructive: false,
     });
     loadAgentProjects(agentID);
@@ -1960,7 +1960,7 @@ export default function Settings() {
                 <input type="number" min="5" value={scheduleForm.interval_minutes} onChange={e => setScheduleForm({ ...scheduleForm, interval_minutes: Number(e.target.value) })} className="input" />
               </Field>
             )}
-            <Field label="Timeout" title="Seconds before pull/update commands time out.">
+            <Field label="Timeout (seconds, 0 = none)" title="Seconds before the pull or update command is stopped. 0 means no limit. Multi-gigabyte images can need 1800 or more.">
               <input type="number" min="0" value={scheduleForm.timeout_seconds} onChange={e => setScheduleForm({ ...scheduleForm, timeout_seconds: Number(e.target.value) })} className="input" />
             </Field>
             <div className="flex items-end gap-2">

@@ -447,12 +447,64 @@ func runCommandJob(job *ActionJob, dir string, timeoutSecs int, name string, arg
 	}
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
+			// Record why it failed. Without this the job showed "failed" with
+			// no reason and the cause (for example "no space left on device")
+			// was buried in thousands of progress lines.
+			if JobSnapshot(job).Error == "" {
+				msg := fmt.Sprintf("%s failed (exit %d)", commandLabel(name, args), exitErr.ExitCode())
+				if reason := commandFailureReason(JobSnapshot(job).Output); reason != "" {
+					msg += ": " + reason
+				}
+				setJobError(job, msg)
+			}
 			return false, exitErr.ExitCode()
 		}
 		setJobError(job, err.Error())
 		return false, 1
 	}
 	return true, 0
+}
+
+// commandFailureReason picks the line of command output that best explains a
+// failure: the last line that reads like an error, else the last line that is
+// not image pull progress.
+func commandFailureReason(output string) string {
+	lines := strings.Split(output, "\n")
+	progress := func(l string) bool {
+		for _, marker := range []string{"Downloading", "Extracting", "Waiting", "Verifying Checksum", "Download complete", "Pull complete", "Already exists", "Pulling fs layer", "Pulling", "Pulled", "Creating", "Created", "Starting", "Started", "Running", "Stopping", "Stopped", "Removing", "Removed", "Recreate", "Recreated", "Network", "Volume", "Container"} {
+			if strings.Contains(l, marker) && !strings.Contains(strings.ToLower(l), "error") {
+				return true
+			}
+		}
+		return false
+	}
+	errorish := func(l string) bool {
+		low := strings.ToLower(l)
+		for _, marker := range []string{"error", "failed", "denied", "no space left", "not found", "unauthorized", "toomanyrequests", "invalid", "cannot", "can't", "refused", "timeout", "manifest unknown"} {
+			if strings.Contains(low, marker) {
+				return true
+			}
+		}
+		return false
+	}
+	clean := func(l string) string {
+		l = strings.TrimSpace(l)
+		if len(l) > 240 {
+			l = l[:240] + "…"
+		}
+		return l
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" && errorish(l) {
+			return clean(l)
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" && !progress(l) && !strings.HasPrefix(l, "===") {
+			return clean(l)
+		}
+	}
+	return ""
 }
 
 // commandLabel names a job command for timeout messages, for example

@@ -790,7 +790,7 @@ export default function Dashboard({ initialTab = 'projects' }) {
       day_of_week: schedule.day_of_week ?? 6,
       day_of_month: schedule.day_of_month ?? 1,
       interval_minutes: schedule.interval_minutes || 1440,
-      timeout_seconds: schedule.timeout_seconds || 300,
+      timeout_seconds: schedule.timeout_seconds ?? 300,
     });
   };
 
@@ -1422,7 +1422,7 @@ function UpdatesPanel({ projects, availableProjects, pagedProjects, page, pageCo
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-gray-500">{checkedCount}/{eligibleProjects.length} checked</span>
-          <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={checkingUpdates || updatingAll} onClick={checkUpdates} title="Check only projects that have an enabled check-only schedule. No images are pulled.">
+          <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={checkingUpdates || updatingAll} onClick={checkUpdates} title="Check projects that have an enabled check, update or pull schedule. No images are pulled.">
             {checkingUpdates && <span className="spinner" aria-hidden="true"></span>}
             Check Scheduled Now
           </button>

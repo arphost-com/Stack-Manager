@@ -215,6 +215,16 @@ func localImageRepoDigest(ctx context.Context, image string) (string, error) {
 func remoteImageDigest(ctx context.Context, image string, authenticated bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	digest, err := newRegistryDigestClient(authenticated).ManifestDigest(ctx, image)
+	if err == nil || !errors.Is(err, errRegistryDigestUnsupported) {
+		return digest, err
+	}
+	// Plain-HTTP or otherwise unusual registries: ask the Docker CLI, which
+	// knows the daemon's insecure-registry settings.
+	return remoteImageDigestCLI(ctx, image, authenticated)
+}
+
+func remoteImageDigestCLI(ctx context.Context, image string, authenticated bool) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", "manifest", "inspect", "--verbose", image)
 	if !authenticated {
 		tmpDir, cleanup, err := anonymousDockerConfig()
@@ -236,11 +246,23 @@ func remoteImageDigest(ctx context.Context, image string, authenticated bool) (s
 		}
 		return "", fmt.Errorf("remote manifest unavailable: %s", msg)
 	}
+	if manifestIsPlatformList(stdout.Bytes()) {
+		// The CLI lists per-platform manifests here, never the index digest
+		// Docker stores locally, so any comparison would be a false update.
+		return "", fmt.Errorf("remote manifest unavailable: multi-platform image and the registry index digest could not be read directly")
+	}
 	digest := digestFromManifest(stdout.Bytes())
 	if digest == "" {
 		return "", fmt.Errorf("remote manifest digest unavailable")
 	}
 	return digest, nil
+}
+
+// manifestIsPlatformList reports whether `docker manifest inspect --verbose`
+// returned one entry per platform (a JSON array of more than one manifest).
+func manifestIsPlatformList(raw []byte) bool {
+	var list []json.RawMessage
+	return json.Unmarshal(raw, &list) == nil && len(list) > 1
 }
 
 func anonymousDockerConfig() (string, func(), error) {

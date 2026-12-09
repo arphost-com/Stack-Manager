@@ -55,18 +55,44 @@ func (e *Engine) AllRoots() []string {
 	return roots
 }
 
-// GetProject returns a single project by name.
+// GetProject returns a single project by name. It builds only that project,
+// looking in the same places and order as DiscoverProjects, instead of
+// discovering every project on the host: building a project queries Docker
+// for its containers, images and docs, so the old full discovery made every
+// project page and action wait roughly half a second per project on the host.
 func (e *Engine) GetProject(name string) (*Project, error) {
-	projects, err := e.DiscoverProjects()
-	if err != nil {
-		return nil, err
+	if !validProjectLookupName(name) {
+		return nil, &ErrNotFound{Msg: "project not found: " + name}
 	}
-	for _, p := range projects {
-		if p.Name == name {
-			return &p, nil
+	for _, root := range e.AllRoots() {
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		// discoverInRoot lists the root itself first, then its children.
+		if filepath.Base(root) == name {
+			if cf := composeFileForDir(root); cf != "" {
+				p := e.buildProject(root, cf)
+				return &p, nil
+			}
+		}
+		dir := filepath.Join(root, name)
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			if cf := composeFileForDir(dir); cf != "" {
+				p := e.buildProject(dir, cf)
+				return &p, nil
+			}
 		}
 	}
+	if _, err := os.Stat(e.RootDir); os.IsNotExist(err) {
+		return nil, &ErrNotFound{Msg: "root directory does not exist: " + e.RootDir}
+	}
 	return nil, &ErrNotFound{Msg: "project not found: " + name}
+}
+
+// validProjectLookupName rejects names discovery could never produce, so a
+// lookup cannot step outside a root.
+func validProjectLookupName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`) && name == filepath.Base(name)
 }
 
 // Pull pulls images for a project.

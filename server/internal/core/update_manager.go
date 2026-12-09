@@ -108,7 +108,7 @@ func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
 		summary.RefreshAllowedAt = &allowed
 	}
 	if summary.RegistryImages == 0 && len(summary.Images) == 0 && summary.Error == "" {
-		summary.Message = "No active projects have an enabled check-only schedule."
+		summary.Message = "No active project has an enabled check, update or pull schedule, so nothing was checked. Add a Check for updates schedule to a project, or use Check on its project page."
 	}
 	m.rememberResult(completedAt, summary)
 	return summary

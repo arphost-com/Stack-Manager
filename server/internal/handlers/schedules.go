@@ -401,9 +401,9 @@ func normalizeSchedule(req *core.UpdateScheduleRequest) {
 		req.Cadence = "interval"
 	}
 	req.TimeOfDay = strings.TrimSpace(req.TimeOfDay)
-	if req.TimeoutSeconds <= 0 {
-		req.TimeoutSeconds = 300
-	}
+	// 0 means no deadline, as it does for manual pull and update jobs; the
+	// form defaults new schedules to 300. Rewriting 0 to 300 here made the
+	// timeout message's "use 0 for no limit" advice impossible to follow.
 	if req.NextRunAt != nil {
 		next := req.NextRunAt.UTC().Truncate(time.Second)
 		req.NextRunAt = &next
