@@ -17,7 +17,8 @@ import (
 // AuditRecorder writes an audit_log row for every mutating API call so
 // operators can see a per-node history of who did what.
 func AuditRecorder(store *storage.Store, node string) func(http.Handler) http.Handler {
-	if strings.TrimSpace(node) == "" {
+	explicitNode := strings.TrimSpace(node) != ""
+	if !explicitNode {
 		node = defaultAuditNode()
 	}
 	return func(next http.Handler) http.Handler {
@@ -40,8 +41,12 @@ func AuditRecorder(store *storage.Store, node string) func(http.Handler) http.Ha
 			action, project, target := parseAuditRoute(r)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			entryNode := node
+			if !explicitNode {
+				entryNode = auditDisplayNode(ctx, store, node)
+			}
 			_, _ = store.InsertAuditEntry(ctx, storage.AuditEntry{
-				Node:       node,
+				Node:       entryNode,
 				Actor:      actor,
 				Action:     action,
 				Project:    project,
@@ -128,6 +133,21 @@ func clientIP(r *http.Request) string {
 		return strings.TrimSpace(ip)
 	}
 	return r.RemoteAddr
+}
+
+// auditDisplayNode prefers the server name an operator sees in the dashboard
+// (Settings > General, then SERVER_DISPLAY_NAME) over the container hostname,
+// which in Docker is a hex container ID and meant nothing in the Node column.
+func auditDisplayNode(ctx context.Context, store *storage.Store, fallback string) string {
+	if store != nil {
+		if name, ok := store.GetSettingString(ctx, "server_display_name"); ok && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	if name := strings.TrimSpace(os.Getenv("SERVER_DISPLAY_NAME")); name != "" {
+		return name
+	}
+	return fallback
 }
 
 func defaultAuditNode() string {

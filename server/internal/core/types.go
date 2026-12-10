@@ -15,6 +15,7 @@ type Project struct {
 	Containers    []Container         `json:"containers,omitempty"`
 	HasHook       map[string]bool     `json:"has_hook,omitempty"`
 	ImageSources  []ImageSource       `json:"image_sources,omitempty"`
+	SourcesError  string              `json:"sources_error,omitempty"`
 	Documentation []ProjectDoc        `json:"documentation,omitempty"`
 	UpdatePolicy  ProjectUpdatePolicy `json:"update_policy,omitempty"`
 	UpdateStatus  ProjectUpdateStatus `json:"update_status,omitempty"`

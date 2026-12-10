@@ -1269,7 +1269,7 @@ export default function Dashboard({ initialTab = 'projects' }) {
                   </td>
                   <td className="py-3"><Badge tone={projectStateTone(p)}>{projectState(p)}</Badge></td>
                   <td className="py-3">
-                    <SourceSummary sources={p.image_sources || []} />
+                    <SourceSummary sources={p.image_sources || []} error={p.sources_error} />
                   </td>
                   <td className="py-3 pr-4 text-gray-700">{p.containers?.length || 0}</td>
                   <td className="py-3 max-w-[300px] truncate font-mono text-xs text-gray-500" title={p.dir}>{p.dir}</td>
@@ -1881,7 +1881,7 @@ function BackupActivity({ activity }) {
   );
 }
 
-function SourceSummary({ sources }) {
+function SourceSummary({ sources, error }) {
   const registry = sources.filter(s => s.source_type === 'registry').length;
   const custom = sources.filter(s => s.source_type === 'custom').length;
   const unknown = sources.filter(s => s.source_type === 'unknown').length;
@@ -1890,7 +1890,9 @@ function SourceSummary({ sources }) {
       {registry > 0 && <Badge tone="blue">{registry} registry</Badge>}
       {custom > 0 && <Badge tone="violet">{custom} custom</Badge>}
       {unknown > 0 && <Badge tone="gray">{unknown} unknown</Badge>}
-      {sources.length === 0 && <span className="text-gray-400">not parsed</span>}
+      {sources.length === 0 && (error
+        ? <span title={error}><Badge tone="red">compose error</Badge><span className="mt-1 block max-w-[220px] truncate text-xs text-red-600">{error}</span></span>
+        : <span className="text-gray-400">not parsed</span>)}
     </div>
   );
 }

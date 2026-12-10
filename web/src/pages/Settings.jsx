@@ -2347,7 +2347,7 @@ export default function Settings() {
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button onClick={runGpuInstall} disabled={!!gpuBusy} className="btn-primary inline-flex items-center gap-2">
+                  <button onClick={runGpuInstall} disabled={!!gpuBusy || (Array.isArray(gpuSetup?.gpus) && gpuSetup.gpus.length === 0)} title={Array.isArray(gpuSetup?.gpus) && gpuSetup.gpus.length === 0 ? 'No NVIDIA GPU was found on this host, so there is nothing to install for.' : 'Install the NVIDIA driver and container toolkit on this host.'} className="btn-primary inline-flex items-center gap-2">
                     {gpuBusy === 'install' && <span className="spinner" aria-hidden="true"></span>}
                     Install GPU support
                   </button>

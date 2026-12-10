@@ -135,7 +135,11 @@ func (e *Engine) buildProject(dir, composeFile string) Project {
 	p.Running = state == "running"
 	p.Containers = containers
 	fillHostNetworkPorts(&p, imageExposedTCPPorts)
-	p.ImageSources = e.ImageSources(&p)
+	if sources, err := readComposeImageSources(&p); err != nil {
+		p.SourcesError = composeSourcesError(err)
+	} else {
+		p.ImageSources = sources
+	}
 	p.Documentation = e.ProjectDocs(&p)
 
 	// Detect a .git repo so the UI can show a git pull action.
@@ -195,4 +199,21 @@ func toSet(items []string) map[string]struct{} {
 		s[item] = struct{}{}
 	}
 	return s
+}
+
+// composeSourcesError keeps the first useful line of a compose config failure,
+// for example a required variable with no value, so the dashboard can say why
+// it could not read the project instead of a bare "not parsed".
+func composeSourcesError(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	if idx := strings.Index(msg, "error while interpolating"); idx >= 0 {
+		msg = msg[idx:]
+	}
+	if idx := strings.IndexByte(msg, '\n'); idx >= 0 {
+		msg = msg[:idx]
+	}
+	if len(msg) > 300 {
+		msg = msg[:300] + "…"
+	}
+	return msg
 }
