@@ -14,12 +14,13 @@ type UpdateCheckStore interface {
 	SaveProjectUpdateStatus(context.Context, string, ProjectUpdateStatus) error
 	ProjectUpdateStatus(context.Context, string) (ProjectUpdateStatus, error)
 	ResolveUpdatePolicy(Project) ProjectUpdatePolicy
-	ScheduledCheckProjectNames(context.Context) map[string]bool
 }
 
 type UpdateCheckManager struct {
 	engine      *Engine
 	store       UpdateCheckStore
+	stop        chan struct{}
+	stopOnce    sync.Once
 	mu          sync.Mutex
 	lastRunAt   time.Time
 	lastSummary ProjectUpdateStatus
@@ -30,8 +31,46 @@ func NewUpdateCheckManager(engine *Engine, store UpdateCheckStore) *UpdateCheckM
 	return &UpdateCheckManager{
 		engine: engine,
 		store:  store,
+		stop:   make(chan struct{}),
 		now:    time.Now,
 	}
+}
+
+// Start runs one fleet check shortly after startup and then one every night
+// at local midnight. Schedules are optional: they add extra checks, pulls or
+// updates on top of this, but an unscheduled project is still checked.
+func (m *UpdateCheckManager) Start(ctx context.Context) {
+	if m == nil || m.engine == nil || m.store == nil {
+		return
+	}
+	go func() {
+		startup := time.NewTimer(2 * time.Minute)
+		defer startup.Stop()
+		for {
+			timer := time.NewTimer(time.Until(nextLocalMidnight(time.Now())))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-m.stop:
+				timer.Stop()
+				return
+			case <-startup.C:
+				timer.Stop()
+				m.Run(ctx)
+			case <-timer.C:
+				m.Run(ctx)
+			}
+		}
+	}()
+}
+
+// Stop ends the nightly checker. It is safe to call more than once.
+func (m *UpdateCheckManager) Stop() {
+	if m == nil || m.stop == nil {
+		return
+	}
+	m.stopOnce.Do(func() { close(m.stop) })
 }
 
 func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
@@ -58,10 +97,9 @@ func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
 		m.rememberResult(m.currentTime(), summary)
 		return summary
 	}
-	// Fleet checks are intentionally opt-in. Only an enabled, non-mutating
-	// check schedule authorizes registry/source traffic for a project.
-	scheduledProjects := m.store.ScheduledCheckProjectNames(ctx)
-
+	// Every active project is checked. The check is a registry HEAD request
+	// for the manifest digest, which Docker Hub does not count against the
+	// pull rate limit, so there is no reason to require a schedule first.
 	for i := range projects {
 		project := &projects[i]
 		if m.engine.IsControllerProject(project) {
@@ -71,7 +109,7 @@ func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
 			continue
 		}
 		policy := m.store.ResolveUpdatePolicy(*project)
-		if !eligibleForScheduledUpdateCheck(project, false, scheduledProjects[project.Name], policy) {
+		if !eligibleForFleetUpdateCheck(project, false, policy) {
 			continue
 		}
 		status := m.engine.CheckProjectUpdates(ctx, project)
@@ -85,7 +123,7 @@ func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
 		if IsRegistryRateLimitError(status.Error) {
 			for j := i + 1; j < len(projects); j++ {
 				cachedProject := &projects[j]
-				if cachedProject.Inactive || m.engine.IsControllerProject(cachedProject) || !scheduledProjects[cachedProject.Name] {
+				if cachedProject.Inactive || m.engine.IsControllerProject(cachedProject) {
 					continue
 				}
 				if policy := m.store.ResolveUpdatePolicy(*cachedProject); policy.EffectivePolicy == UpdatePolicyNoUpdates {
@@ -108,14 +146,22 @@ func (m *UpdateCheckManager) Run(ctx context.Context) ProjectUpdateStatus {
 		summary.RefreshAllowedAt = &allowed
 	}
 	if summary.RegistryImages == 0 && len(summary.Images) == 0 && summary.Error == "" {
-		summary.Message = "No active project has an enabled check, update or pull schedule, so nothing was checked. Add a Check for updates schedule to a project, or use Check on its project page."
+		summary.Message = "No active project uses registry images, so there was nothing to check."
 	}
+	next := nextLocalMidnight(completedAt)
+	summary.NextCheckAt = &next
 	m.rememberResult(completedAt, summary)
 	return summary
 }
 
-func eligibleForScheduledUpdateCheck(project *Project, controller, scheduled bool, policy ProjectUpdatePolicy) bool {
-	return project != nil && !project.Inactive && !controller && scheduled && policy.EffectivePolicy != UpdatePolicyNoUpdates
+func eligibleForFleetUpdateCheck(project *Project, controller bool, policy ProjectUpdatePolicy) bool {
+	return project != nil && !project.Inactive && !controller && policy.EffectivePolicy != UpdatePolicyNoUpdates
+}
+
+func nextLocalMidnight(now time.Time) time.Time {
+	local := now.Local()
+	next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, local.Location())
+	return next.UTC()
 }
 
 func (m *UpdateCheckManager) currentTime() time.Time {

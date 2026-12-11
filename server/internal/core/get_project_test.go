@@ -1,8 +1,10 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,5 +58,21 @@ func TestGetProjectRejectsNamesDiscoveryNeverReturns(t *testing.T) {
 		} else if _, ok := err.(*ErrNotFound); !ok {
 			t.Fatalf("GetProject(%q) error %T, want *ErrNotFound", name, err)
 		}
+	}
+}
+
+func TestGetProjectMissingRootIsNotErrNotFound(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "gone")
+	e := NewEngine(root, "")
+	_, err := e.GetProject("alpha")
+	if err == nil {
+		t.Fatal("GetProject with a missing root should fail")
+	}
+	var notFound *ErrNotFound
+	if errors.As(err, &notFound) {
+		t.Fatalf("missing root returned ErrNotFound (%v); the scheduler would disable the schedule", err)
+	}
+	if !strings.Contains(err.Error(), "root directory does not exist") {
+		t.Fatalf("error should name the missing root: %v", err)
 	}
 }

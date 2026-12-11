@@ -211,8 +211,9 @@ export default function Dashboard({ initialTab = 'projects' }) {
   const [backupDestinations, setBackupDestinations] = useState(initialSnapshot?.backupDestinations || []);
   const [backupSchedules, setBackupSchedules] = useState(initialSnapshot?.backupSchedules || []);
   const [backupScopeWarning, setBackupScopeWarning] = useState(initialSnapshot?.backupScopeWarning || '');
-  const [mainTab, setMainTab] = useState(initialTab);
-  useEffect(() => setMainTab(initialTab), [initialTab]);
+  const normalizedInitialTab = initialTab === 'updates' ? 'projects' : initialTab;
+  const [mainTab, setMainTab] = useState(normalizedInitialTab);
+  useEffect(() => setMainTab(normalizedInitialTab), [normalizedInitialTab]);
   const [serverSource, setServerSource] = useState(initialServerSource);
   const [serverName, setServerName] = useState('');
   const [loading, setLoading] = useState(!initialSnapshot);
@@ -458,6 +459,7 @@ export default function Dashboard({ initialTab = 'projects' }) {
     if (quickFilter === 'running') return projectState(p) === 'running';
     if (quickFilter === 'inactive') return p.inactive;
     if (quickFilter === 'no_updates') return p.update_policy?.effective_policy === 'no_updates';
+    if (quickFilter === 'updates_available') return canRunImageUpdate(p);
     if (quickFilter === 'registry') return (p.image_sources || []).some(s => s.source_type === 'registry');
     if (quickFilter === 'custom') return (p.image_sources || []).some(s => s.source_type === 'custom');
     return true;
@@ -1114,7 +1116,6 @@ export default function Dashboard({ initialTab = 'projects' }) {
       <div className="section-panel">
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setMainTab('projects')} className={mainTab === 'projects' ? 'btn-primary' : 'btn-secondary'} title="Show project discovery, filters, and compose actions.">Projects</button>
-          <button type="button" onClick={() => setMainTab('updates')} className={mainTab === 'updates' ? 'btn-primary' : 'btn-secondary'} title={availableUpdateProjects.length > 0 ? 'Show projects with available image updates.' : 'No checked projects have available updates. Click to check registries.'}>Updates {availableUpdateProjects.length > 0 ? `(${availableUpdateProjects.length})` : ''}</button>
           <button type="button" onClick={() => setMainTab('backups')} className={mainTab === 'backups' ? 'btn-primary' : 'btn-secondary'} title="Run and schedule backups across projects.">Backups</button>
           <button type="button" onClick={() => setMainTab('system')} className={mainTab === 'system' ? 'btn-primary' : 'btn-secondary'} title="Show system health, enabled modules, and historical host statistics.">System Status</button>
         </div>
@@ -1124,10 +1125,32 @@ export default function Dashboard({ initialTab = 'projects' }) {
 
       {mainTab === 'projects' && (
         <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+      <UpdatesPanel
+        projects={projectList}
+        availableProjects={availableUpdateProjects}
+        page={updatePageSafe}
+        pageCount={updatePageCount}
+        pageSize={updatePageSize}
+        pagedProjects={pagedUpdateProjects}
+        setPage={setUpdatePage}
+        setPageSize={(value) => {
+          setUpdatePageSize(value);
+          setUpdatePage(1);
+        }}
+        runAction={runAction}
+        isPending={isPending}
+        runListedUpdates={runListedUpdates}
+        checkUpdates={checkUpdates}
+        checkingUpdates={checkingUpdates}
+        updatingAll={isPending('bulk:update-listed')}
+        dismissUpdateNotice={dismissUpdateNotice}
+        aggregateView={serverSource === 'all'}
+      />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-7">
         <StatCard label="Projects" value={projectList.length} active={quickFilter === 'all'} title="Show all discovered projects." onClick={() => setSummaryFilter('all')} />
         <StatCard label="Running" value={running} active={quickFilter === 'running'} title="Show projects with running containers." onClick={() => setSummaryFilter('running')} />
         <StatCard label="Inactive" value={inactive} active={quickFilter === 'inactive'} title="Show projects marked inactive." onClick={() => setSummaryFilter('inactive')} />
+        <StatCard label="Updates available" value={availableUpdateProjects.length} active={quickFilter === 'updates_available'} title="Show projects with image updates from the last check." onClick={() => setSummaryFilter('updates_available')} />
         <StatCard label="No updates" value={noUpdates} active={quickFilter === 'no_updates'} title="Show projects whose update policy skips updates." onClick={() => setSummaryFilter('no_updates')} />
         <StatCard label="Registry services" value={registryServices} active={quickFilter === 'registry'} title="Show projects with registry-backed services." onClick={() => setSummaryFilter('registry')} />
         <StatCard label="Custom builds" value={customServices} active={quickFilter === 'custom'} title="Show projects with custom build services." onClick={() => setSummaryFilter('custom')} />
@@ -1300,29 +1323,6 @@ export default function Dashboard({ initialTab = 'projects' }) {
         </>
       )}
 
-      {mainTab === 'updates' && (
-        <UpdatesPanel
-          projects={projectList}
-          availableProjects={availableUpdateProjects}
-          page={updatePageSafe}
-          pageCount={updatePageCount}
-          pageSize={updatePageSize}
-          pagedProjects={pagedUpdateProjects}
-          setPage={setUpdatePage}
-          setPageSize={(value) => {
-            setUpdatePageSize(value);
-            setUpdatePage(1);
-          }}
-          runAction={runAction}
-          isPending={isPending}
-          runListedUpdates={runListedUpdates}
-          checkUpdates={checkUpdates}
-          checkingUpdates={checkingUpdates}
-          updatingAll={isPending('bulk:update-listed')}
-          dismissUpdateNotice={dismissUpdateNotice}
-          aggregateView={serverSource === 'all'}
-        />
-      )}
 
       {mainTab === 'backups' && (
         <BackupsPanel
@@ -1417,14 +1417,14 @@ function UpdatesPanel({ projects, availableProjects, pagedProjects, page, pageCo
     <div className="section-panel">
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-gray-950">Available Updates</h2>
+          <h2 className="text-lg font-semibold text-gray-950">Updates</h2>
           <p className="text-sm text-gray-600">{availableProjects.length} project{availableProjects.length === 1 ? '' : 's'} with available image updates. Last check: {lastChecked ? formatDate(lastChecked) : 'never'}.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-gray-500">{checkedCount}/{eligibleProjects.length} checked</span>
-          <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={checkingUpdates || updatingAll} onClick={checkUpdates} title="Check projects that have an enabled check, update or pull schedule. No images are pulled.">
+          <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={checkingUpdates || updatingAll} onClick={checkUpdates} title="Check every active project for newer images. Nothing is pulled or restarted. Schedules are optional.">
             {checkingUpdates && <span className="spinner" aria-hidden="true"></span>}
-            Check Scheduled Now
+            {checkingUpdates ? 'Checking…' : 'Check for Updates'}
           </button>
           <button type="button" className="btn-primary inline-flex items-center gap-2" disabled={aggregateView || availableProjects.length === 0 || updatingAll} onClick={runListedUpdates} title={aggregateView ? 'Select one server before updating projects. All Servers is read-only.' : `Update all ${availableProjects.length} listed project${availableProjects.length === 1 ? '' : 's'}, one project at a time.`}>
             {updatingAll && <span className="spinner" aria-hidden="true"></span>}
@@ -1438,6 +1438,9 @@ function UpdatesPanel({ projects, availableProjects, pagedProjects, page, pageCo
           <button type="button" className="mini-button" disabled={page >= pageCount} onClick={() => setPage(page + 1)} title="Next page.">Next</button>
         </div>
       </div>
+      {pagedProjects.length === 0 ? (
+        <div className="text-sm text-gray-500">{checkedCount === 0 ? 'No project has been checked yet. Click Check for Updates.' : 'Everything checked is up to date.'}</div>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[920px] text-left text-sm">
           <thead>
@@ -1485,7 +1488,7 @@ function UpdatesPanel({ projects, availableProjects, pagedProjects, page, pageCo
                         {isPending(`${project.source_host || 'local'}:${project.name}:update`) && <span className="spinner" aria-hidden="true"></span>}
                         {isPending(`${project.source_host || 'local'}:${project.name}:update`) ? 'Updating…' : 'Update This'}
                       </ProjectActionButton>
-                      <button type="button" disabled={updatingAll} onClick={() => dismissUpdateNotice(project)} className="mini-button" title="Hide this notice until the next scheduled or manual update check.">Dismiss</button>
+                      <button type="button" disabled={updatingAll} onClick={() => dismissUpdateNotice(project)} className="mini-button" title="Hide this notice until the next update check.">Dismiss</button>
                     </div>
                   </td>
                 </tr>
@@ -1493,8 +1496,8 @@ function UpdatesPanel({ projects, availableProjects, pagedProjects, page, pageCo
             })}
           </tbody>
         </table>
-        {pagedProjects.length === 0 && <div className="py-8 text-center text-sm text-gray-500">No update notices from the last check.</div>}
       </div>
+      )}
     </div>
   );
 }

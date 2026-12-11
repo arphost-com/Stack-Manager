@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router';
 import { projects, stackTemplates, system } from '../api/client';
 import TemplateEnvironment from '../components/TemplateEnvironment';
 import { templateEnvironment } from '../utils/templateEnvironment';
+import { matchesCatalogQuery } from '../utils/catalogSearch.js';
 
 const CATEGORY_LABELS = {
   ai: 'AI',
@@ -170,11 +171,9 @@ export default function StackCatalog() {
   }, [templates]);
 
   const filtered = templates.filter(template => {
-    const q = query.trim().toLowerCase();
     if (category !== 'all' && template.category !== category) return false;
     if (category === 'ai' && subcategory !== 'all' && (template.subcategory || 'other') !== subcategory) return false;
-    if (!q) return true;
-    return [template.name, template.description, template.category, template.subcategory, ...(template.tags || []), ...templateEnvironment(template).map(field => field.key)].filter(Boolean).join(' ').toLowerCase().includes(q);
+    return matchesCatalogQuery(template, query, templateEnvironment(template).map(field => field.key));
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pageCount);
@@ -285,7 +284,7 @@ export default function StackCatalog() {
       )}
 
       <div className="section-panel space-y-3">
-        <input className="input w-full" value={query} onChange={e => setQuery(e.target.value)} placeholder="search templates, tags, categories" title="Filter catalog templates by name, description, tags, or (sub)category." />
+        <input className="input w-full" value={query} onChange={e => setQuery(e.target.value)} placeholder="search templates, tags, categories" title="Filter catalog templates by id, name, image, description, tags, or (sub)category." />
         <div className="flex flex-wrap gap-2" title="Choose a category. AI has its own sub-category selector below.">
           {categories.map(cat => {
             const total = cat === 'all' ? templates.length : (categoryCounts[cat] || 0);

@@ -264,19 +264,19 @@ func (m *JobManager) run(engine *Engine, project *Project, job *ActionJob, timeo
 			})
 			break
 		}
-		success, exitCode := runComposeJob(engine, project, job, 300, "up", "-d")
+		success, exitCode := runComposeJob(engine, project, job, timeoutSecs, "up", "-d")
 		updateJob(job, func(j *ActionJob) {
 			j.Success = success
 			j.ExitCode = exitCode
 		})
 	case "down":
-		success, exitCode := runComposeJob(engine, project, job, 300, "down")
+		success, exitCode := runComposeJob(engine, project, job, timeoutSecs, "down")
 		updateJob(job, func(j *ActionJob) {
 			j.Success = success
 			j.ExitCode = exitCode
 		})
 	case "restart":
-		success, exitCode := runComposeJob(engine, project, job, 300, "restart")
+		success, exitCode := runComposeJob(engine, project, job, timeoutSecs, "restart")
 		updateJob(job, func(j *ActionJob) {
 			j.Success = success
 			j.ExitCode = exitCode
@@ -341,7 +341,7 @@ func runUpdateJob(engine *Engine, project *Project, job *ActionJob, timeoutSecs 
 	if engine.HasHook("post", "update", project.Name) {
 		appendJobOutput(job, "=== update hook ===\n")
 		path := engine.hookPath("post", "update", project.Name)
-		success, exitCode := runCommandJob(job, project.Dir, 300, path, project.Name, project.Dir)
+		success, exitCode := runCommandJob(job, project.Dir, timeoutSecs, path, project.Name, project.Dir)
 		updateJob(job, func(j *ActionJob) {
 			j.Success = success
 			j.ExitCode = exitCode
@@ -371,7 +371,7 @@ func runUpdateJob(engine *Engine, project *Project, job *ActionJob, timeoutSecs 
 		return
 	}
 	appendJobOutput(job, "\n=== docker compose up -d ===\n")
-	upOK, upExit := runComposeJob(engine, project, job, 300, "up", "-d")
+	upOK, upExit := runComposeJob(engine, project, job, timeoutSecs, "up", "-d")
 	if !upOK {
 		updateJob(job, func(j *ActionJob) {
 			j.Success = false

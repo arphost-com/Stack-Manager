@@ -121,28 +121,40 @@ func TestRegistryRateLimitDetection(t *testing.T) {
 	}
 }
 
-func TestEligibleForScheduledUpdateCheckRequiresExplicitOptIn(t *testing.T) {
+func TestEligibleForFleetUpdateCheckDoesNotNeedASchedule(t *testing.T) {
 	allowed := ProjectUpdatePolicy{EffectivePolicy: UpdatePolicyAllow}
 	tests := []struct {
 		name       string
 		project    *Project
 		controller bool
-		scheduled  bool
 		policy     ProjectUpdatePolicy
 		want       bool
 	}{
-		{name: "scheduled active project", project: &Project{Name: "app"}, scheduled: true, policy: allowed, want: true},
-		{name: "unscheduled project", project: &Project{Name: "app"}, scheduled: false, policy: allowed},
-		{name: "inactive project", project: &Project{Name: "app", Inactive: true}, scheduled: true, policy: allowed},
-		{name: "controller project", project: &Project{Name: "stack-manager"}, controller: true, scheduled: true, policy: allowed},
-		{name: "no updates policy", project: &Project{Name: "app"}, scheduled: true, policy: ProjectUpdatePolicy{EffectivePolicy: UpdatePolicyNoUpdates}},
-		{name: "nil project", project: nil, scheduled: true, policy: allowed},
+		{name: "active project without a schedule", project: &Project{Name: "app"}, policy: allowed, want: true},
+		{name: "inactive project", project: &Project{Name: "app", Inactive: true}, policy: allowed},
+		{name: "controller project", project: &Project{Name: "stack-manager"}, controller: true, policy: allowed},
+		{name: "no updates policy", project: &Project{Name: "app"}, policy: ProjectUpdatePolicy{EffectivePolicy: UpdatePolicyNoUpdates}},
+		{name: "nil project", project: nil, policy: allowed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := eligibleForScheduledUpdateCheck(tt.project, tt.controller, tt.scheduled, tt.policy); got != tt.want {
-				t.Fatalf("eligibleForScheduledUpdateCheck() = %v, want %v", got, tt.want)
+			if got := eligibleForFleetUpdateCheck(tt.project, tt.controller, tt.policy); got != tt.want {
+				t.Fatalf("eligibleForFleetUpdateCheck() = %v, want %v", got, tt.want)
 			}
 		})
 	}
+}
+
+func TestNextLocalMidnightIsTomorrow(t *testing.T) {
+	now := time.Date(2026, 12, 9, 17, 30, 0, 0, time.Local)
+	next := nextLocalMidnight(now).In(time.Local)
+	if next.Day() != 10 || next.Hour() != 0 || next.Minute() != 0 {
+		t.Fatalf("nextLocalMidnight = %v", next)
+	}
+}
+
+func TestStopIsIdempotent(t *testing.T) {
+	m := NewUpdateCheckManager(nil, nil)
+	m.Stop()
+	m.Stop()
 }

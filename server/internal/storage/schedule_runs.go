@@ -32,7 +32,7 @@ func (s *Store) ListScheduleRuns(ctx context.Context, limit int) ([]core.UpdateS
 				WHEN r.status='skipped' THEN TRUE
 				ELSE FALSE
 			END AS resolved_success,
-			LEFT(COALESCE(j.output, c.output, r.output, ''), 32768),
+			RIGHT(COALESCE(j.output, c.output, r.output, ''), 32768),
 			COALESCE(NULLIF(j.error, ''), NULLIF(r.error, ''), ''),
 			r.started_at,
 			CASE

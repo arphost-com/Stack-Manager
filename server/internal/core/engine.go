@@ -64,8 +64,14 @@ func (e *Engine) GetProject(name string) (*Project, error) {
 	if !validProjectLookupName(name) {
 		return nil, &ErrNotFound{Msg: "project not found: " + name}
 	}
+	var unavailable []string
 	for _, root := range e.AllRoots() {
 		if _, err := os.Stat(root); err != nil {
+			if !os.IsNotExist(err) {
+				// Permission errors, a stale NFS handle or a mount that is
+				// still coming up do not mean the project is gone.
+				unavailable = append(unavailable, root+": "+err.Error())
+			}
 			continue
 		}
 		// discoverInRoot lists the root itself first, then its children.
@@ -83,8 +89,14 @@ func (e *Engine) GetProject(name string) (*Project, error) {
 			}
 		}
 	}
+	if len(unavailable) > 0 {
+		return nil, fmt.Errorf("project %s: project root unavailable: %s", name, strings.Join(unavailable, "; "))
+	}
 	if _, err := os.Stat(e.RootDir); os.IsNotExist(err) {
-		return nil, &ErrNotFound{Msg: "root directory does not exist: " + e.RootDir}
+		// A missing root is a host or mount problem, not a deleted project.
+		// It must not look like ErrNotFound, because the scheduler disables
+		// schedules for projects that are really gone.
+		return nil, fmt.Errorf("project %s: root directory does not exist: %s", name, e.RootDir)
 	}
 	return nil, &ErrNotFound{Msg: "project not found: " + name}
 }

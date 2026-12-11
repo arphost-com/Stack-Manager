@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,5 +53,19 @@ func TestScheduleForDeletedProjectIsDisabled(t *testing.T) {
 	}
 	if reason, ok := store.disabled[7]; !ok || !strings.Contains(reason, "project not found: arpvpn") {
 		t.Fatalf("schedule for a missing project should be disabled, got %v", store.disabled)
+	}
+}
+
+func TestScheduleIsKeptWhenTheProjectRootIsMissing(t *testing.T) {
+	store := &recordingScheduleStore{}
+	missingRoot := filepath.Join(t.TempDir(), "not-mounted-yet")
+	manager := NewScheduleManager(NewEngine(missingRoot, ""), NewJobManager(nil), store)
+	schedule := UpdateSchedule{ID: 8, Project: "arpvpn", Action: "update", Enabled: true, Cadence: "daily", TimeOfDay: "00:00"}
+	err := manager.RunNow(context.Background(), schedule)
+	if err == nil || !strings.Contains(err.Error(), "root directory does not exist") {
+		t.Fatalf("expected a missing-root error, got %v", err)
+	}
+	if _, ok := store.disabled[8]; ok {
+		t.Fatalf("a missing project root is a host problem and must not disable the schedule: %v", store.disabled)
 	}
 }
