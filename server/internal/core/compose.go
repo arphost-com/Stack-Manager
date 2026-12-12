@@ -114,6 +114,23 @@ func (e *Engine) ExecCompose(project *Project, args ...string) *OpResult {
 	return e.ExecComposeWithTimeout(project, 0, args...)
 }
 
+// composeLifecycleCommand reports whether a compose command changes containers
+// and can legitimately run for a long time (builds, large pulls, slow stops).
+// Read-only commands such as ps and logs keep the 5 minute safety limit.
+func composeLifecycleCommand(args []string) bool {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		switch arg {
+		case "up", "down", "restart", "start", "stop", "build", "pull", "create":
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 // ExecComposeWithTimeout runs a docker compose command with a timeout.
 func (e *Engine) ExecComposeWithTimeout(project *Project, timeoutSecs int, args ...string) *OpResult {
 	pname := e.getProjectName(project.Name)
@@ -127,6 +144,12 @@ func (e *Engine) ExecComposeWithTimeout(project *Project, timeoutSecs int, args 
 	var cancel context.CancelFunc
 	if timeoutSecs > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(timeoutSecs)*time.Second)
+	} else if composeLifecycleCommand(args) {
+		// Zero means no limit for lifecycle commands, as the dashboard says.
+		// "up" can build an image from GitHub (ARPVPN took 4m47s on ai01), and
+		// Update, Update all, peer agent commands, watch and backup restore all
+		// reach here with no timeout of their own.
+		ctx, cancel = context.WithCancel(context.Background())
 	} else {
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
 	}

@@ -115,16 +115,47 @@ func TestVerifyUpdateFailsWhenHealthcheckNeverFinishesStarting(t *testing.T) {
 	}
 }
 
-func TestVerifyUpdateStillFailsUnhealthyWithoutWaiting(t *testing.T) {
+func TestVerifyUpdateWaitsForTransientUnhealthy(t *testing.T) {
+	dir := writeHealthSequenceDocker(t, "starting", "unhealthy", "unhealthy", "healthy")
+	var waited time.Duration
+	engine := NewEngine(dir, "")
+	result := engine.verifyUpdateServices(&Project{Name: "app", Dir: dir}, func(d time.Duration) { waited += d })
+	if !result.Success {
+		t.Fatalf("a service that recovers from unhealthy within the wait budget must pass: %+v", result)
+	}
+	if waited != updateVerifySettle+2*updateVerifyHealthPoll {
+		t.Fatalf("expected settle plus two polls, waited %s", waited)
+	}
+}
+
+func TestVerifyUpdateFailsWhenStillUnhealthyAfterWait(t *testing.T) {
 	dir := writeHealthSequenceDocker(t, "starting", "unhealthy")
 	var waited time.Duration
 	engine := NewEngine(dir, "")
 	result := engine.verifyUpdateServices(&Project{Name: "app", Dir: dir}, func(d time.Duration) { waited += d })
-	if result.Success || !strings.Contains(result.Output, "app-gitlab-1: unhealthy") {
-		t.Fatalf("an unhealthy service must fail: %+v", result)
+	if result.Success || !strings.Contains(result.Output, "app-gitlab-1: unhealthy") || !strings.Contains(result.Output, "healthcheck still failing after") {
+		t.Fatalf("a service that stays unhealthy must fail with a clear reason: %+v", result)
 	}
-	if waited != updateVerifySettle {
-		t.Fatalf("unhealthy should fail at the settle sample, waited %s", waited)
+	if waited < updateVerifyHealthWait {
+		t.Fatalf("verification gave up after %s, before the %s budget", waited, updateVerifyHealthWait)
+	}
+}
+
+func TestOnlyHealthPending(t *testing.T) {
+	cases := []struct {
+		failures []string
+		want     bool
+	}{
+		{nil, false},
+		{[]string{"a: starting", "b: unhealthy"}, true},
+		{[]string{"a: unhealthy"}, true},
+		{[]string{"a: unhealthy", "b: exited"}, false},
+		{[]string{"a: restarted 1 time(s) after Compose up"}, false},
+	}
+	for _, c := range cases {
+		if got := onlyHealthPending(c.failures); got != c.want {
+			t.Errorf("onlyHealthPending(%v) = %v, want %v", c.failures, got, c.want)
+		}
 	}
 }
 

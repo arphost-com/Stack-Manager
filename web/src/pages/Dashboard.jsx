@@ -8,6 +8,16 @@ import { DEFAULT_MANUAL_ACTION_TIMEOUT_SECONDS } from '../utils/manualActionTime
 import ProjectActionButton from '../components/ProjectActionButton.js';
 import PortConflictWarning from '../components/PortConflictWarning.js';
 
+// outputTail keeps the last lines of a failed action's output. The reason a
+// run failed (for example the post-update verification) is at the end, below
+// pages of compose progress that used to push it out of the small box.
+const OUTPUT_TAIL_LINES = 25;
+function outputTail(output, lines = OUTPUT_TAIL_LINES) {
+  const all = String(output || '').replace(/\s+$/, '').split('\n');
+  if (all.length <= lines) return all.join('\n');
+  return `... ${all.length - lines} earlier lines hidden ...\n` + all.slice(-lines).join('\n');
+}
+
 // GPU passthrough deploy block + a toggle that injects/removes it in a compose
 // (same behaviour as the Stack Catalog checkbox). Anchors on the first
 // "restart: unless-stopped", so in a multi-service stack it targets the first
@@ -524,6 +534,23 @@ export default function Dashboard({ initialTab = 'projects' }) {
     }
   };
 
+  // waitForJob resolves with the finished job. A failed poll is retried a few
+  // times because the dashboard restarts briefly when Stack Manager updates.
+  const waitForJob = async (jobId, jobApi = jobs) => {
+    let misses = 0;
+    for (;;) {
+      await new Promise(resolve => window.setTimeout(resolve, 1500));
+      try {
+        const res = await jobApi.get(jobId);
+        misses = 0;
+        if (res.data.status !== 'running') return res.data;
+      } catch (err) {
+        misses += 1;
+        if (misses >= 5) throw err;
+      }
+    }
+  };
+
   const pollJob = (jobId, label, pendingKey, jobApi = jobs) => {
     const tick = async () => {
       try {
@@ -634,24 +661,24 @@ export default function Dashboard({ initialTab = 'projects' }) {
       }, {});
       const results = [];
       for (const [source, names] of Object.entries(groups)) {
-        const scoped = source === 'selected' ? { projects: cmdProjects } : apiForSource(source);
+        const scoped = source === 'selected' ? { projects: cmdProjects, jobs: cmdJobs } : apiForSource(source);
         if (!scoped) {
           results.push({ project: source, action: 'update', success: false, exit_code: -1, output: `Cannot route ${names.length} project${names.length === 1 ? '' : 's'} on this server.` });
           continue;
         }
-        try {
-          const res = await scoped.projects.bulk('update', { projects: names, timeout: timeout || 300 });
-          for (const item of (res.data?.results || [])) {
-            results.push({ ...item, project: source === 'selected' ? item.project : `${source}: ${item.project}` });
+        // Each project updates as its own tracked job. The old single bulk
+        // request had to finish inside one 5 minute HTTP request, and forced a
+        // 300 second limit on every update even though 0 means no limit.
+        for (const name of names) {
+          const shown = source === 'selected' ? name : `${source}: ${name}`;
+          setActionResult({ label: `update all${cmdTargetLabel}: updating ${shown} (${results.length + 1} of ${availableUpdateProjects.length})`, status: 'running' });
+          try {
+            const started = await scoped.projects.startJob(name, 'update', timeout);
+            const job = await waitForJob(started.data.id, scoped.jobs);
+            results.push({ project: shown, action: 'update', success: !!job.success, exit_code: job.exit_code, output: job.output || job.error || '' });
+          } catch (err) {
+            results.push({ project: shown, action: 'update', success: false, exit_code: -1, output: err.message });
           }
-        } catch (err) {
-		  if (Array.isArray(err.data?.results)) {
-			for (const item of err.data.results) {
-			  results.push({ ...item, project: source === 'selected' ? item.project : `${source}: ${item.project}` });
-			}
-		  } else {
-			results.push({ project: source, action: 'update', success: false, exit_code: -1, output: err.message });
-		  }
         }
       }
       const failed = results.filter(item => !item.success).length;
@@ -2025,7 +2052,7 @@ function ActionResult({ result, onDismiss }) {
                     <li key={`f${i}`} className="rounded bg-red-100/60 p-2">
                       <div className="font-mono text-xs font-semibold">{r.project} — {r.action} (exit {r.exit_code ?? '?'})</div>
                       <PortConflictWarning result={r} />
-                      {r.output && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-2 font-mono text-[11px] text-gray-100">{r.output}</pre>}
+                      {r.output && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-2 font-mono text-[11px] text-gray-100">{outputTail(r.output)}</pre>}
                     </li>
                   ))}
                 </ul>
@@ -2042,7 +2069,7 @@ function ActionResult({ result, onDismiss }) {
                   {succeededProjects.map((r, i) => (
                     <li key={`s${i}`} className="rounded bg-green-100/60 p-2">
                       <div className="font-mono text-xs font-semibold">{r.project} — {r.action} (exit {r.exit_code ?? 0})</div>
-                      {r.output && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-2 font-mono text-[11px] text-gray-100">{r.output}</pre>}
+                      {r.output && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-gray-950 p-2 font-mono text-[11px] text-gray-100">{outputTail(r.output)}</pre>}
                     </li>
                   ))}
                 </ul>

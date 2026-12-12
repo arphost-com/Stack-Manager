@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -114,9 +113,10 @@ func (e *Engine) checkGitUpdates(ctx context.Context, project *Project) ProjectU
 
 	behind := strings.TrimSpace(string(out))
 	if behind != "0" && behind != "" {
-		n, _ := strconv.Atoi(behind)
+		// A git project behind upstream is one update, however many commits it
+		// is behind. Counting commits made ai01 show 245 updates for 10 items.
 		status.Available = true
-		status.Count = n
+		status.Count = 1
 		status.Images = append(status.Images, ImageUpdateCheck{
 			Project:         project.Name,
 			Service:         "git",

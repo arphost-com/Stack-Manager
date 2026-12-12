@@ -101,11 +101,31 @@ const (
 // onlyHealthStarting reports whether every failure is a healthcheck that is
 // still starting, meaning the service may yet become healthy.
 func onlyHealthStarting(failures []string) bool {
+	return allFailuresHaveSuffix(failures, ": starting")
+}
+
+// onlyHealthPending reports whether every failure is a healthcheck that is
+// starting or unhealthy on a container that is still running and has not
+// restarted. Docker marks a service unhealthy after a few failed probes even
+// when the app is only slow to boot (seerr on theater, 2026-12-12), and it
+// turns healthy again on its own, so keep sampling instead of failing at once.
+func onlyHealthPending(failures []string) bool {
+	return allFailuresHaveSuffix(failures, ": starting", ": unhealthy")
+}
+
+func allFailuresHaveSuffix(failures []string, suffixes ...string) bool {
 	if len(failures) == 0 {
 		return false
 	}
 	for _, failure := range failures {
-		if !strings.HasSuffix(failure, ": starting") {
+		matched := false
+		for _, suffix := range suffixes {
+			if strings.HasSuffix(failure, suffix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return false
 		}
 	}
@@ -132,10 +152,11 @@ func (e *Engine) verifyUpdateServices(project *Project, wait func(time.Duration)
 		waited := updateVerifySettle
 		var last map[string]updateServiceState
 		last, err = e.updateServiceStates(project)
-		// Slow services (GitLab, Pi-hole) are still in their healthcheck start
-		// period after the settle delay. Keep sampling while the only problem is
-		// a "starting" healthcheck, so a healthy update is not reported failed.
-		for err == nil && waited < updateVerifyHealthWait && onlyHealthStarting(unstableUpdateServices(first, last)) {
+		// Slow services (GitLab, Pi-hole, seerr) are still in their healthcheck
+		// start period after the settle delay, or briefly unhealthy while they
+		// boot. Keep sampling while the only problem is the healthcheck, so a
+		// healthy update is not reported failed.
+		for err == nil && waited < updateVerifyHealthWait && onlyHealthPending(unstableUpdateServices(first, last)) {
 			wait(updateVerifyHealthPoll)
 			waited += updateVerifyHealthPoll
 			last, err = e.updateServiceStates(project)
@@ -145,6 +166,8 @@ func (e *Engine) verifyUpdateServices(project *Project, wait func(time.Duration)
 			if len(failures) > 0 {
 				if onlyHealthStarting(failures) {
 					failures = append(failures, fmt.Sprintf("healthcheck still starting after %s", waited))
+				} else if onlyHealthPending(failures) {
+					failures = append(failures, fmt.Sprintf("healthcheck still failing after %s", waited))
 				}
 				result.Output = "Post-update container verification failed:\n" + strings.Join(failures, "\n") + "\n"
 			} else {
